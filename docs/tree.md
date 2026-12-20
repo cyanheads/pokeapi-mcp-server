@@ -1,6 +1,6 @@
 # pokeapi-mcp-server - Directory Structure
 
-Generated on: 2026-11-26 02:13:26
+Generated on: 2026-12-20 02:31:17
 
 ```text
 pokeapi-mcp-server/
@@ -27,6 +27,7 @@ pokeapi-mcp-server/
 │   ├── 0.1.x/
 │   ├── 0.2.x/
 │   ├── 0.3.x/
+│   ├── 0.4.x/
 │   └── template.md
 ├── docs/
 │   ├── design.md
@@ -153,24 +154,30 @@ pokeapi-mcp-server/
 │   │   │       ├── pokemon.resource.ts
 │   │   │       └── type.resource.ts
 │   │   └── tools/
-│   │       └── definitions/
-│   │           ├── find-pokemon.tool.ts
-│   │           ├── get-ability.tool.ts
-│   │           ├── get-item.tool.ts
-│   │           ├── get-move.tool.ts
-│   │           ├── get-nature.tool.ts
-│   │           ├── get-pokemon.tool.ts
-│   │           └── get-type-matchups.tool.ts
+│   │       ├── definitions/
+│   │       │   ├── find-moves.tool.ts
+│   │       │   ├── find-pokemon.tool.ts
+│   │       │   ├── get-ability.tool.ts
+│   │       │   ├── get-item.tool.ts
+│   │       │   ├── get-move.tool.ts
+│   │       │   ├── get-nature.tool.ts
+│   │       │   ├── get-pokemon.tool.ts
+│   │       │   └── get-type-matchups.tool.ts
+│   │       └── wild-versions.ts
 │   ├── services/
 │   │   └── pokeapi/
+│   │       ├── call-deadline.ts
+│   │       ├── dossier-sections.ts
 │   │       ├── effect-text.ts
 │   │       ├── evolution-chain.ts
+│   │       ├── identifiers.ts
 │   │       ├── machine-reads.ts
 │   │       ├── pokeapi-service.ts
 │   │       ├── state-cache.ts
 │   │       ├── type-matchups.ts
 │   │       ├── types.ts
-│   │       └── upstream-failure.ts
+│   │       ├── upstream-failure.ts
+│   │       └── wild-versions.ts
 │   └── index.ts
 ├── tests/
 │   ├── fixtures/
@@ -192,6 +199,7 @@ pokeapi-mcp-server/
 │   ├── scripts/
 │   │   └── bundle-runtime.test.ts
 │   ├── services/
+│   │   ├── call-deadline.test.ts
 │   │   ├── effect-text.test.ts
 │   │   ├── evolution-chain.test.ts
 │   │   ├── machine-reads.test.ts
@@ -201,6 +209,7 @@ pokeapi-mcp-server/
 │   │   └── upstream-failure.test.ts
 │   ├── tools/
 │   │   ├── domain-contracts.test.ts
+│   │   ├── find-moves.tool.test.ts
 │   │   ├── find-pokemon.tool.test.ts
 │   │   ├── get-ability.tool.test.ts
 │   │   ├── get-item.tool.test.ts
@@ -236,6 +245,7 @@ pokeapi-mcp-server/
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 
