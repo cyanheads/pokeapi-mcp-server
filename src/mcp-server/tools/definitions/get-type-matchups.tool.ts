@@ -6,6 +6,8 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError, serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
+import { withCallDeadline } from '@/services/pokeapi/call-deadline.js';
+import { filterNameGuidance } from '@/services/pokeapi/identifiers.js';
 import { getPokeApiService, UnknownGenerationError } from '@/services/pokeapi/pokeapi-service.js';
 import {
   type GenerationScope,
@@ -137,120 +139,124 @@ export const getTypeMatchups = tool('pokeapi_get_type_matchups', {
     },
   ],
 
-  async handler(input, ctx) {
-    const svc = getPokeApiService();
+  handler: (input, context) =>
+    withCallDeadline(context, async (ctx) => {
+      const svc = getPokeApiService();
 
-    if (input.type && input.pokemon) {
-      throw ctx.fail('invalid_input', 'Provide either type or pokemon — not both.');
-    }
-
-    /** The requested generation's scope, read only after the query itself validates. */
-    const scopeOf = async (): Promise<GenerationScope | undefined> => {
-      if (!input.generation?.trim()) return;
-      try {
-        return await svc.getGenerationScope(input.generation, ctx);
-      } catch (err) {
-        if (!(err instanceof UnknownGenerationError)) throw err;
-        const guidance = err.validNames?.length
-          ? `Valid names: ${err.validNames.join(', ')}.`
-          : 'The list of valid names could not be retrieved.';
-        throw ctx.fail(
-          'invalid_generation',
-          `Unrecognized generation "${input.generation}". ${guidance}`,
-          undefined,
-          { cause: err },
-        );
+      if (input.type && input.pokemon) {
+        throw ctx.fail('invalid_input', 'Provide either type or pokemon — not both.');
       }
-    };
 
-    try {
-      if (input.type) {
-        /**
-         * Normalized type name → the part as supplied. Splitting precedes the identifier fold;
-         * a blank or separator-only value stays one part, which then misses as not_found.
-         */
-        const parts = new Map<string, string>();
-        const split = input.type.split(TYPE_SEPARATORS).filter(Boolean);
-        for (const supplied of split.length > 0 ? split : [input.type]) {
-          const name = svc.normalizeIdentifier(supplied);
-          if (!parts.has(name)) parts.set(name, supplied);
+      /** The requested generation's scope, read only after the query itself validates. */
+      const scopeOf = async (): Promise<GenerationScope | undefined> => {
+        if (!input.generation?.trim()) return;
+        try {
+          return await svc.getGenerationScope(input.generation, ctx);
+        } catch (err) {
+          if (!(err instanceof UnknownGenerationError)) throw err;
+          throw ctx.fail(
+            'invalid_generation',
+            `Unrecognized generation "${input.generation}". ${filterNameGuidance(err.validNames)}`,
+            undefined,
+            { cause: err },
+          );
         }
-        if (parts.size > 2) {
+      };
+
+      try {
+        if (input.type) {
+          /**
+           * Normalized type name → the part as supplied. Splitting precedes the identifier fold;
+           * a blank or separator-only value stays one part, which then misses as not_found.
+           */
+          const parts = new Map<string, string>();
+          // A leading plus on a number is a sign, not a separator between two types.
+          const split = /(?:^|[/,+])\s*\+\d/.test(input.type)
+            ? [input.type]
+            : input.type.split(TYPE_SEPARATORS).filter(Boolean);
+          for (const supplied of split.length > 0 ? split : [input.type]) {
+            const name = svc.normalizeIdentifier(supplied);
+            if (!parts.has(name)) parts.set(name, supplied);
+          }
+          if (parts.size > 2) {
+            throw ctx.fail(
+              'invalid_input',
+              `type takes one type or two types separated by "/", ",", "+", or a space; "${input.type}" names ${parts.size}.`,
+            );
+          }
+          const scope = await scopeOf();
+          ctx.log.info('Getting type matchups', { types: [...parts.keys()], scope: scope?.name });
+          const matchups = await svc
+            .getTypeSetMatchups([...parts.keys()], ctx, scope)
+            .catch((err: unknown) => {
+              if (!(err instanceof UnknownTypeError)) throw err;
+              const missing = err.types.map((name) => `"${parts.get(name) ?? name}"`);
+              throw ctx.fail(
+                'not_found',
+                `${missing.length > 1 ? 'Types' : 'Type'} ${missing.join(', ')} not found — use a valid type name (e.g. "fire").`,
+                undefined,
+                { cause: err },
+              );
+            });
+          return {
+            queryType: 'type',
+            ...summarize(matchups),
+            resolvedPokemon: null,
+            resolvedFromSpecies: null,
+            generation: scope?.name ?? null,
+          };
+        }
+
+        if (!input.pokemon) {
           throw ctx.fail(
             'invalid_input',
-            `type takes one type or two types separated by "/", ",", "+", or a space; "${input.type}" names ${parts.size}.`,
+            'Provide either type or pokemon — exactly one is required.',
           );
         }
         const scope = await scopeOf();
-        ctx.log.info('Getting type matchups', { types: [...parts.keys()], scope: scope?.name });
-        const matchups = await svc
-          .getTypeSetMatchups([...parts.keys()], ctx, scope)
+        const pokemonId = svc.normalizeIdentifier(input.pokemon);
+        ctx.log.info('Getting type matchups for Pokémon', {
+          pokemon: pokemonId,
+          scope: scope?.name,
+        });
+        const { pokemon, resolvedFromSpecies } = await svc
+          .resolvePokemon(pokemonId, ctx)
           .catch((err: unknown) => {
-            if (!(err instanceof UnknownTypeError)) throw err;
-            const missing = err.types.map((name) => `"${parts.get(name) ?? name}"`);
+            if (!(err instanceof McpError) || err.code !== JsonRpcErrorCode.NotFound) throw err;
             throw ctx.fail(
               'not_found',
-              `${missing.length > 1 ? 'Types' : 'Type'} ${missing.join(', ')} not found — use a valid type name (e.g. "fire").`,
+              `"${input.pokemon}" not found — use a valid type name (e.g. "fire"), Pokémon name, or PokéAPI Pokémon-record ID.`,
               undefined,
               { cause: err },
             );
           });
-        return {
-          queryType: 'type',
-          ...summarize(matchups),
-          resolvedPokemon: null,
-          resolvedFromSpecies: null,
-          generation: scope?.name ?? null,
-        };
-      }
-
-      if (!input.pokemon) {
-        throw ctx.fail(
-          'invalid_input',
-          'Provide either type or pokemon — exactly one is required.',
-        );
-      }
-      const scope = await scopeOf();
-      const pokemonId = svc.normalizeIdentifier(input.pokemon);
-      ctx.log.info('Getting type matchups for Pokémon', { pokemon: pokemonId, scope: scope?.name });
-      const { pokemon, resolvedFromSpecies } = await svc
-        .resolvePokemon(pokemonId, ctx)
-        .catch((err: unknown) => {
-          if (!(err instanceof McpError) || err.code !== JsonRpcErrorCode.NotFound) throw err;
-          throw ctx.fail(
-            'not_found',
-            `"${input.pokemon}" not found — use a valid type name (e.g. "fire"), Pokémon name, or PokéAPI Pokémon-record ID.`,
+        const types = await svc.getPokemonTypes(pokemon, ctx, scope);
+        // A type the Pokémon's own record names but PokéAPI cannot serve is an upstream gap.
+        const matchups = await svc.getTypeSetMatchups(types, ctx, scope).catch((err: unknown) => {
+          if (!(err instanceof UnknownTypeError)) throw err;
+          throw serviceUnavailable(
+            `PokéAPI lists type ${err.types.join(', ')} for ${pokemon.name} but serves no record for it.`,
             undefined,
             { cause: err },
           );
         });
-      const types = await svc.getPokemonTypes(pokemon, ctx, scope);
-      // A type the Pokémon's own record names but PokéAPI cannot serve is an upstream gap.
-      const matchups = await svc.getTypeSetMatchups(types, ctx, scope).catch((err: unknown) => {
-        if (!(err instanceof UnknownTypeError)) throw err;
-        throw serviceUnavailable(
-          `PokéAPI lists type ${err.types.join(', ')} for ${pokemon.name} but serves no record for it.`,
+        return {
+          queryType: 'pokemon',
+          ...summarize(matchups),
+          resolvedPokemon: { id: pokemon.id, name: pokemon.name },
+          resolvedFromSpecies,
+          generation: scope?.name ?? null,
+        };
+      } catch (err) {
+        if (!(err instanceof NotInGenerationError)) throw err;
+        throw ctx.fail(
+          'not_in_generation',
+          `${err.kind === 'type' ? 'Type' : 'Pokémon'} "${err.subject}" was introduced in ${err.introducedIn}, after ${err.generation}.`,
           undefined,
           { cause: err },
         );
-      });
-      return {
-        queryType: 'pokemon',
-        ...summarize(matchups),
-        resolvedPokemon: { id: pokemon.id, name: pokemon.name },
-        resolvedFromSpecies,
-        generation: scope?.name ?? null,
-      };
-    } catch (err) {
-      if (!(err instanceof NotInGenerationError)) throw err;
-      throw ctx.fail(
-        'not_in_generation',
-        `${err.kind === 'type' ? 'Type' : 'Pokémon'} "${err.subject}" was introduced in ${err.introducedIn}, after ${err.generation}.`,
-        undefined,
-        { cause: err },
-      );
-    }
-  },
+      }
+    }),
 
   format: (result) => {
     const lines: string[] = [];

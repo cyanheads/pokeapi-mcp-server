@@ -5,6 +5,7 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
+import { withCallDeadline } from '@/services/pokeapi/call-deadline.js';
 import { getPokeApiService } from '@/services/pokeapi/pokeapi-service.js';
 
 const NatureSchema = z.object({
@@ -55,27 +56,28 @@ export const getNature = tool('pokeapi_get_nature', {
     },
   ],
 
-  async handler(input, ctx) {
-    const svc = getPokeApiService();
-    if (!input.identifier) {
-      ctx.log.info('Listing all natures');
-      const natures = await svc.getAllNatureDetails(ctx);
-      return { natures, isListAll: true };
-    }
-    ctx.log.info('Getting nature details', { identifier: input.identifier });
-    try {
-      const nature = await svc.getNatureDetails(input.identifier, ctx);
-      return { natures: [nature], isListAll: false };
-    } catch (err) {
-      if (err instanceof McpError && err.code === JsonRpcErrorCode.NotFound) {
-        throw ctx.fail(
-          'not_found',
-          `Nature "${input.identifier}" not found — use a valid name (e.g. "modest", "jolly") or an ID between 1 and 25.`,
-        );
+  handler: (input, context) =>
+    withCallDeadline(context, async (ctx) => {
+      const svc = getPokeApiService();
+      if (!input.identifier) {
+        ctx.log.info('Listing all natures');
+        const natures = await svc.getAllNatureDetails(ctx);
+        return { natures, isListAll: true };
       }
-      throw err;
-    }
-  },
+      ctx.log.info('Getting nature details', { identifier: input.identifier });
+      try {
+        const nature = await svc.getNatureDetails(input.identifier, ctx);
+        return { natures: [nature], isListAll: false };
+      } catch (err) {
+        if (err instanceof McpError && err.code === JsonRpcErrorCode.NotFound) {
+          throw ctx.fail(
+            'not_found',
+            `Nature "${input.identifier}" not found — use a valid name (e.g. "modest", "jolly") or an ID between 1 and 25.`,
+          );
+        }
+        throw err;
+      }
+    }),
 
   format: (result) => {
     const lines: string[] = [];

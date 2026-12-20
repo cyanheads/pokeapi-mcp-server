@@ -5,6 +5,8 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
+import { withCallDeadline } from '@/services/pokeapi/call-deadline.js';
+import { filterNameGuidance, queryTokens } from '@/services/pokeapi/identifiers.js';
 import { getPokeApiService, UnknownGenerationError } from '@/services/pokeapi/pokeapi-service.js';
 import type { PokemonListEntry } from '@/services/pokeapi/types.js';
 
@@ -60,7 +62,7 @@ export const findPokemon = tool('pokeapi_find_pokemon', {
       .max(100)
       .optional()
       .describe(
-        'Strict token match on name. "chu" matches "pikachu" and "raichu". Case-insensitive. At most 100 characters; whitespace separates tokens, and every token must match.',
+        'Name substrings in any order, up to 100 characters. Whitespace separates tokens. In-game spellings like "Mr. Mime" work. Every nonempty folded token must match, with digits kept literal.',
       ),
     limit: z
       .number()
@@ -113,7 +115,7 @@ export const findPokemon = tool('pokeapi_find_pokemon', {
           .string()
           .optional()
           .describe(
-            'Applied lowercase query tokens joined with single spaces. Omitted without a category filter.',
+            'Folded query tokens joined with single spaces. Omitted without a category filter.',
           ),
         limit: z
           .number()
@@ -142,120 +144,121 @@ export const findPokemon = tool('pokeapi_find_pokemon', {
     {
       reason: 'invalid_filter',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'An unrecognized generation, type, pokédex, or egg-group name was provided.',
+      when: 'A category is unknown or a nonblank query contains no usable tokens.',
       recovery:
-        'Use a valid PokéAPI name for the failed filter. See the error for its accepted names when available.',
+        'Use a valid PokéAPI name or ID for the failed category. For query, include a name fragment or omit it.',
     },
   ],
 
-  async handler(input, ctx) {
-    const svc = getPokeApiService();
-    const filters = categoryFilters.flatMap(([key, resource, method]) => {
-      const supplied = input[key];
-      if (!supplied?.trim()) return [];
-      const normalized = svc.normalizeIdentifier(supplied);
-      const value =
-        key === 'egg_group' ? (eggGroupAliases.get(normalized) ?? normalized) : normalized;
-      return [{ key, resource, method, supplied, value }];
-    });
-    const tokens = input.query?.trim().toLowerCase().split(/\s+/).filter(Boolean) ?? [];
-    const hasFilter = filters.length > 0;
-    ctx.enrich({
-      appliedFilters: {
-        ...Object.fromEntries(filters.map(({ key, value }) => [key, value])),
-        ...(hasFilter && tokens.length > 0 ? { query: tokens.join(' ') } : {}),
-        limit: input.limit,
-        offset: input.offset,
-      },
-    });
+  handler: (input, context) =>
+    withCallDeadline(context, async (ctx) => {
+      const svc = getPokeApiService();
+      const filters = categoryFilters.flatMap(([key, resource, method]) => {
+        const supplied = input[key];
+        if (!supplied?.trim()) return [];
+        const normalized = svc.normalizeIdentifier(supplied);
+        const value =
+          key === 'egg_group' ? (eggGroupAliases.get(normalized) ?? normalized) : normalized;
+        return [{ key, resource, method, supplied, value }];
+      });
+      const tokens = queryTokens(input.query);
+      const hasFilter = filters.length > 0;
+      if (hasFilter && input.query?.trim() && !tokens.length) {
+        throw ctx.fail('invalid_filter', 'No query tokens remain after folding the name.');
+      }
+      ctx.enrich({
+        appliedFilters: {
+          ...Object.fromEntries(filters.map(({ key, value }) => [key, value])),
+          ...(hasFilter && tokens.length > 0 ? { query: tokens.join(' ') } : {}),
+          limit: input.limit,
+          offset: input.offset,
+        },
+      });
 
-    // PokéAPI has no name search, so a query can only narrow a category's bounded list.
-    if (!hasFilter) {
-      ctx.enrich.notice(
-        'No category filters were provided. Provide at least one of generation, type, pokedex, or egg_group; query narrows those results by name and cannot search on its own.',
-      );
-      return { pokemon: [], totalCount: 0, shown: 0 };
-    }
+      // PokéAPI has no name search, so a query can only narrow a category's bounded list.
+      if (!hasFilter) {
+        ctx.enrich.notice(
+          'No category filters were provided. Provide at least one of generation, type, pokedex, or egg_group; query narrows those results by name and cannot search on its own.',
+        );
+        return { pokemon: [], totalCount: 0, shown: 0 };
+      }
 
-    // Collect candidate sets from each specified filter
-    const candidateSets: PokemonListEntry[][] = [];
-    let dexNumbers: Map<number, number> | undefined;
+      // Collect candidate sets from each specified filter
+      const candidateSets: PokemonListEntry[][] = [];
+      let dexNumbers: Map<number, number> | undefined;
 
-    for (const { key, resource, method, supplied, value } of filters) {
-      try {
-        if (method === 'getPokemonByPokedex') {
-          const entries = await svc[method](value, ctx);
-          dexNumbers = new Map(entries.map(({ id, entryNumber }) => [id, entryNumber]));
-          candidateSets.push(entries);
-        } else {
-          candidateSets.push(await svc[method](value, ctx));
+      for (const { key, resource, method, supplied, value } of filters) {
+        try {
+          if (method === 'getPokemonByPokedex') {
+            const entries = await svc[method](value, ctx);
+            dexNumbers = new Map(entries.map(({ id, entryNumber }) => [id, entryNumber]));
+            candidateSets.push(entries);
+          } else {
+            candidateSets.push(await svc[method](value, ctx));
+          }
+        } catch (err) {
+          // The generation filter resolves through the service's shared generation lookup.
+          const generationMiss = err instanceof UnknownGenerationError;
+          const miss = err instanceof McpError && err.code === JsonRpcErrorCode.NotFound;
+          if (!generationMiss && !miss) throw err;
+          const names = generationMiss ? err.validNames : await svc.getFilterNames(resource, ctx);
+          const suppliedValue = JSON.stringify(supplied);
+          throw ctx.fail(
+            'invalid_filter',
+            `Unrecognized ${key} filter ${suppliedValue}. ${filterNameGuidance(names)}`,
+          );
         }
-      } catch (err) {
-        // The generation filter resolves through the service's shared generation lookup.
-        const generationMiss = err instanceof UnknownGenerationError;
-        const miss = err instanceof McpError && err.code === JsonRpcErrorCode.NotFound;
-        if (!generationMiss && !miss) throw err;
-        const names = generationMiss ? err.validNames : await svc.getFilterNames(resource, ctx);
-        const guidance = names?.length
-          ? `Valid names: ${names.join(', ')}.`
-          : 'The list of valid names could not be retrieved.';
-        const suppliedValue = JSON.stringify(supplied);
-        throw ctx.fail(
-          'invalid_filter',
-          `Unrecognized ${key} filter ${suppliedValue}. ${guidance}`,
+      }
+
+      /**
+       * Species rows lead mixed searches. Default Pokémon-record IDs equal species IDs;
+       * alternate records have distinct IDs, so a matching alternate alone cannot qualify
+       * its species. The endpoint lists supply the entire join without extra requests.
+       */
+      const [firstSet, ...otherSets] = candidateSets;
+      let results: PokemonListEntry[] = firstSet ?? [];
+      for (const set of otherSets) {
+        const nextSet = new Set(set.map((e) => e.id));
+        results = results.filter((e) => nextSet.has(e.id));
+      }
+
+      // Apply query filter (token match on name)
+      if (tokens.length > 0) {
+        results = results.filter((e) => tokens.every((tok) => e.name.includes(tok)));
+      }
+
+      if (results.length === 0) {
+        ctx.enrich.notice(
+          'No Pokémon matched the provided filters. Try relaxing one or more filter values.',
+        );
+        return { pokemon: [], totalCount: 0, shown: 0 };
+      }
+
+      if (dexNumbers) {
+        const numbered = results.flatMap((entry) => {
+          const entryNumber = dexNumbers.get(entry.id);
+          return entryNumber === undefined ? [] : [{ ...entry, entryNumber }];
+        });
+        results = numbered.sort((a, b) => a.entryNumber - b.entryNumber || a.id - b.id);
+      } else {
+        results.sort((a, b) => a.id - b.id);
+      }
+
+      const totalCount = results.length;
+      const page = results.slice(input.offset, input.offset + input.limit);
+      if (page.length === 0) {
+        ctx.enrich.notice(
+          `Offset ${input.offset} is beyond the ${totalCount} matching Pokémon. Retry with offset: 0.`,
         );
       }
-    }
 
-    /**
-     * Species rows lead mixed searches. Default Pokémon-record IDs equal species IDs;
-     * alternate records have distinct IDs, so a matching alternate alone cannot qualify
-     * its species. The endpoint lists supply the entire join without extra requests.
-     */
-    const [firstSet, ...otherSets] = candidateSets;
-    let results: PokemonListEntry[] = firstSet ?? [];
-    for (const set of otherSets) {
-      const nextSet = new Set(set.map((e) => e.id));
-      results = results.filter((e) => nextSet.has(e.id));
-    }
-
-    // Apply query filter (token match on name)
-    if (tokens.length > 0) {
-      results = results.filter((e) => tokens.every((tok) => e.name.includes(tok)));
-    }
-
-    if (results.length === 0) {
-      ctx.enrich.notice(
-        'No Pokémon matched the provided filters. Try relaxing one or more filter values.',
-      );
-      return { pokemon: [], totalCount: 0, shown: 0 };
-    }
-
-    if (dexNumbers) {
-      const numbered = results.flatMap((entry) => {
-        const entryNumber = dexNumbers.get(entry.id);
-        return entryNumber === undefined ? [] : [{ ...entry, entryNumber }];
-      });
-      results = numbered.sort((a, b) => a.entryNumber - b.entryNumber || a.id - b.id);
-    } else {
-      results.sort((a, b) => a.id - b.id);
-    }
-
-    const totalCount = results.length;
-    const page = results.slice(input.offset, input.offset + input.limit);
-    if (page.length === 0) {
-      ctx.enrich.notice(
-        `Offset ${input.offset} is beyond the ${totalCount} matching Pokémon. Retry with offset: 0.`,
-      );
-    }
-
-    ctx.log.info('Found Pokémon', { totalCount, shown: page.length });
-    return {
-      pokemon: page,
-      totalCount,
-      shown: page.length,
-    };
-  },
+      ctx.log.info('Found Pokémon', { totalCount, shown: page.length });
+      return {
+        pokemon: page,
+        totalCount,
+        shown: page.length,
+      };
+    }),
 
   format: (result) => {
     const lines: string[] = [];

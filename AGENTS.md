@@ -2,9 +2,9 @@
 
 **Server:** pokeapi-mcp-server
 **Version:** 0.3.2
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.22`
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.27`
 **Engines:** Bun ≥1.4.4, Node ≥24.0.0
-**MCP SDK:** `@modelcontextprotocol/server` ^2.4.0
+**MCP SDK:** `@modelcontextprotocol/server` ^2.5.0
 **Zod:** ^4.6.7
 
 > **Read the framework docs first:** `node_modules/@cyanheads/mcp-ts-core/CLAUDE.md` contains the full API reference — builders, Context, error codes, exports, patterns. This file covers server-specific conventions only.
@@ -49,6 +49,7 @@ Tailor suggestions to what's actually missing or stale — don't recite the full
 ```ts
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
+import { withCallDeadline } from '@/services/pokeapi/call-deadline.js';
 import { getPokeApiService } from '@/services/pokeapi/pokeapi-service.js';
 
 export const getNature = tool('pokeapi_get_nature', {
@@ -74,7 +75,7 @@ export const getNature = tool('pokeapi_get_nature', {
       recovery: 'Use a valid nature name (e.g. "modest") or an ID from 1–25.' },
   ],
 
-  async handler(input, ctx) {
+  handler: (input, context) => withCallDeadline(context, async (ctx) => {
     const svc = getPokeApiService();
     if (!input.identifier) {
       const natures = await svc.getAllNatureDetails(ctx);
@@ -90,7 +91,7 @@ export const getNature = tool('pokeapi_get_nature', {
       }
       throw err;
     }
-  },
+  }),
 
   format: (result) => [{
     type: 'text',
@@ -110,6 +111,7 @@ Handlers return the output schema's input type. The framework parses it once, an
 ```ts
 import { resource, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
+import { withCallDeadline } from '@/services/pokeapi/call-deadline.js';
 import { getPokeApiService } from '@/services/pokeapi/pokeapi-service.js';
 
 export const pokemonResource = resource('pokeapi://pokemon/{identifier}', {
@@ -121,7 +123,7 @@ export const pokemonResource = resource('pokeapi://pokemon/{identifier}', {
     when: 'No Pokémon matches the identifier.',
     recovery: 'Use a valid Pokémon name or numeric PokéAPI Pokémon-record ID.',
   }],
-  async handler(params, ctx) {
+  handler: (params, context) => withCallDeadline(context, async (ctx) => {
     const svc = getPokeApiService();
     try {
       return await svc.getPokemonDossier(params.identifier, false, undefined, ctx);
@@ -131,7 +133,7 @@ export const pokemonResource = resource('pokeapi://pokemon/{identifier}', {
       }
       throw err;
     }
-  },
+  }),
 });
 ```
 
@@ -159,9 +161,9 @@ export function getServerConfig() {
 }
 ```
 
-`parseEnvConfig` maps Zod schema paths → env var names so errors name the variable (`MY_API_KEY`) not the path (`apiKey`). Throws `ConfigurationError`, which the framework prints as a clean startup banner.
+`parseEnvConfig` maps Zod schema paths → env var names so errors name the variable (`MY_API_KEY`) not the path (`apiKey`). Throws `ConfigurationError`, which the framework prints as a clean startup banner in `setup()`. Calling it at import time exposes the raw stack instead.
 
-For env booleans use `z.stringbool()`, never `z.coerce.boolean()` — `Boolean("false")` is `true`, so a coerced flag can't be disabled through the environment. `z.stringbool()` parses `true/false/1/0/yes/no/on/off` and rejects anything else, so `=false` actually disables.
+For env booleans use `z.stringbool()`, never `z.coerce.boolean()` — `Boolean("false")` is `true`, so a coerced flag can't be disabled through the environment. `z.stringbool()` parses `true/false`, `1/0`, `yes/no`, `on/off`, `y/n`, and `enabled/disabled` (case-insensitive) and rejects anything else, so `=false` actually disables.
 
 ### Server identity and instructions
 
@@ -204,7 +206,7 @@ Handlers receive a unified `ctx` object. Key properties:
 
 Handlers throw — the framework catches, classifies, and formats.
 
-**Recommended: typed error contract.** Declare `errors: [{ reason, code, when, recovery, retryable?, severity?, thrownBy? }]` on `tool()` / `resource()` to receive `ctx.fail(reason, …)` typed against the reason union. TypeScript checks reason names; the framework fills `data.recovery.hint` from the declared reason when the thrown error has no recovery of its own, and mirrors the hint into `content[]`. Use an explicit `{ recovery: { hint: '...' } }` only for runtime-specific guidance. `recovery` is required (≥ 5 words, lint-validated). Error envelopes also carry `data.requestId`; tool text ends with the same ID. Baseline codes (`InternalError`, `ServiceUnavailable`, `Timeout`, `ValidationError`, `SerializationError`, `RequestCancelled`) need no declaration. Output-contract failures are `InternalError`, not caller input errors.
+**Recommended: typed error contract.** Declare `errors: [{ reason, code, when, recovery, retryable?, severity?, thrownBy? }]` on `tool()` / `resource()` to receive `ctx.fail(reason, …)` typed against the reason union. TypeScript checks reason names; the framework fills `data.recovery.hint` from the declared reason when the thrown error has no recovery of its own, and mirrors the hint into `content[]`. A declared `retryable` also fills `data.retryable` on handler and service throws unless they supply their own value. Use an explicit `{ recovery: { hint: '...' } }` only for runtime-specific guidance. `recovery` is required (≥ 5 words, lint-validated). Error envelopes also carry `data.requestId`; tool text ends with the same ID. Baseline codes (`InternalError`, `ServiceUnavailable`, `Timeout`, `ValidationError`, `SerializationError`, `RequestCancelled`) need no declaration. Output-contract failures are `InternalError`, not caller input errors.
 
 ```ts
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
@@ -256,17 +258,23 @@ src/
   services/
     pokeapi/
       pokeapi-service.ts                # PokeApiService — typed fetch methods, cache, retry
+      call-deadline.ts                  # Shared budget across all reads in a call
+      dossier-sections.ts               # Project the requested Pokémon and species fields
       effect-text.ts                    # Move/item effect text, flavor-text fallback and folding
       evolution-chain.ts                # Evolution-chain normalization and stage summaries
+      identifiers.ts                    # Names, numeric IDs, version keys and query tokens
       machine-reads.ts                  # Best-effort TM/TR/HM machine-record reads
       state-cache.ts                    # ctx.state cache reads/writes that never fail a call
       type-matchups.ts                  # Type composition and generation scoping
       upstream-failure.ts               # PokéAPI failures a best-effort read degrades on
       types.ts                          # Domain types
+      wild-versions.ts                  # Wild held-item rates by game
   mcp-server/
     prompts/definitions/
       team-builder.prompt.ts            # pokeapi_team_builder (pure client workflow)
+    tools/wild-versions.ts              # Render wild held-item rates
     tools/definitions/
+      find-moves.tool.ts                # pokeapi_find_moves
       find-pokemon.tool.ts              # pokeapi_find_pokemon
       get-ability.tool.ts               # pokeapi_get_ability
       get-item.tool.ts                  # pokeapi_get_item
@@ -363,7 +371,7 @@ When you complete a skill's checklist, check the boxes and add a completion time
 | `bun run clean` | Remove build artifacts |
 | `bun run devcheck` | Lint + format + typecheck + security + changelog sync |
 | `bun run lint:mcp` | Verify MCP definitions, schemas, and typed error contracts |
-| `bun run lint:packaging` | Verify package, manifest, server, plugin, and bundle metadata |
+| `bun run lint:packaging` | Verify package author, manifest and server env parity, plugin metadata, bundle exclusions and published skills |
 | `bun run audit:fix` | Upgrade vulnerable packages to the lowest safe version within existing ranges |
 | `bun run audit:refresh` | Delete `bun.lock` and reinstall; last resort after `audit:fix`, `bun update <name>`, and `bun dedupe`, since every ranged dependency re-resolves |
 | `bun run tree` | Generate directory structure doc |
@@ -384,11 +392,11 @@ When you complete a skill's checklist, check the boxes and add a completion time
 
 **CI is one file.** `.github/workflows/codeql.yml` is the only GitHub Actions workflow, with repository CodeQL default setup off. Verification and release gates run locally; do not add a workflow that repeats them.
 
-`bun run bundle` produces a stdio `.mcpb` extension bundle for one-click install in Claude Desktop. `mcpb pack` reads root-anchored `.mcpbignore` patterns, and the server's root `skills/` ships. `scripts/clean-mcpb.ts` prunes dev dependencies, platform-specific bindings, build-only files and dependency agent docs. Dependency agent directories and protocol files are stripped only at package roots, while `SKILL.md` is stripped anywhere inside dependencies. Nested runtime modules such as the SDK's `dist/ext/skills/` stay in the bundle.
+`bun run bundle` produces a stdio `.mcpb` extension bundle for one-click install in Claude Desktop. `mcpb pack` reads root-anchored `.mcpbignore` patterns, and the server's root `skills/` ships. `scripts/clean-mcpb.ts` prunes dev dependencies, platform-specific bindings, build-only files, node-gyp build output, dependency test suites and dependency agent docs. Dependency agent directories and protocol files are stripped only at package roots, while `SKILL.md` is stripped anywhere inside dependencies. Nested runtime modules such as the SDK's `dist/ext/skills/` stay in the bundle.
 
 **Adding an env var requires both files:** `server.json` (registry discovery, `environmentVariables[]`) and `manifest.json` (bundle install UX, `mcp_config.env` + `user_config`). `lint:packaging` verifies name parity, that each `user_config` option is referenced as `${user_config.<option>}`, and that optional strings carry `"default": ""` so the host does not pass an unresolved placeholder.
 
-**README install badges** (Claude Desktop `.mcpb`, Cursor, VS Code) and the `base64` / `encodeURIComponent` config-generation commands are ship-time concerns — run the `polish-docs-meta` skill, which carries the badge format, layout, and generation snippets in `framework-skills/polish-docs-meta/references/readme.md`.
+**README install badges** (Claude Desktop `.mcpb`, Codex, GitHub Copilot) and the `encodeURIComponent` config-generation command are ship-time concerns — run the `polish-docs-meta` skill, which carries the badge format, layout, and generation snippets in `framework-skills/polish-docs-meta/references/readme.md`.
 
 ---
 
@@ -440,7 +448,7 @@ import { getMyService } from '@/services/my-domain/my-service.js';
 
 ## Checklist
 
-- [ ] Zod schemas: all fields have `.describe()`, only JSON-Schema-serializable types (no `z.custom()`, `z.date()`, `z.transform()`, `z.bigint()`, `z.symbol()`, `z.void()`, `z.map()`, `z.set()`, `z.function()`, `z.nan()`)
+- [ ] Zod schemas: all fields have `.describe()`, only JSON-Schema-serializable types (no `z.custom()`, `z.date()`, `z.bigint()`, `z.symbol()`, `z.void()`, `z.map()`, `z.set()`, `z.function()`, `z.nan()`). Input transforms list their input type. Keep transforms out of output schemas.
 - [ ] Optional nested objects: handler guards for empty inner values from form-based clients (`if (input.obj?.field && ...)`, not just `if (input.obj)`). When regex/length constraints matter, use `z.union([z.literal(''), z.string().regex(...).describe(...)])` — literal variants are exempt from `describe-on-fields`.
 - [ ] JSDoc `@fileoverview` + `@module` on every file
 - [ ] `ctx.log` for logging, `ctx.state` for storage
@@ -452,8 +460,10 @@ import { getMyService } from '@/services/my-domain/my-service.js';
 - [ ] Registered in `createApp()` arrays (directly or via barrel exports)
 - [ ] Tests use `createMockContext()` from `@cyanheads/mcp-ts-core/testing`
 - [ ] PokéAPI responses: English-only text (`language.name === 'en'`) before returning; missing entries surface as `null`
-- [ ] Identifier lookups go through `PokeApiService.fetchByIdentifier`: fold display spellings, then reject empty, noncanonical, or over-`MAX_IDENTIFIER_LENGTH` results as NotFound before storage or record requests. Canonical names and IDs use tenant caching with `getServerConfig().cacheTtlSeconds`, read and written through `state-cache.ts` so a storage failure never fails the call; canonical upstream errors other than 404 remain operational failures. Resource variables are decoded once by `createApp({ decodeResourceParams: true })`, never by the service
+- [ ] Wrap each PokéAPI tool and resource handler with `withCallDeadline`. Pass the resulting context through every read and retry. Preserve caller cancellation and keep auxiliary budgets inside the 50-second deadline.
+- [ ] Identifier lookups go through `PokeApiService.fetchByIdentifier`: recognize positive digit IDs with optional # and padding before folding display spellings, then reject empty, noncanonical, or over-`MAX_IDENTIFIER_LENGTH` results as NotFound before storage or record requests. Canonical names and IDs use tenant caching with `getServerConfig().cacheTtlSeconds`, read and written through `state-cache.ts` so a storage failure never fails the call; canonical upstream errors other than 404 remain operational failures. Resource variables are decoded once by `createApp({ decodeResourceParams: true })`, never by the service
 - [ ] Pokémon dossiers, resources, and matchups share `resolvePokemon`: preserve direct form/numeric identity, resolve species names to their default record, and cache only verified successful species mappings with the configured TTL; never cache misses or failed defaults
-- [ ] Search intersections use IDs with species rows whenever generation, pokedex, or egg_group is present; type-only searches retain form record IDs and names
+- [ ] Pokémon search intersections use IDs with species rows whenever generation, pokedex, or egg_group is present; type-only searches retain form record IDs and names
+- [ ] Move search intersects category references by ID. Preserve sparse history and version-specific holdings, including zeros and unknowns. Avoid fetching ability and evolution records for unselected dossier sections.
 - [ ] Default tests install explicit fetch fixtures; unmatched requests fail through `tests/setup.ts`, including attempts swallowed by handler error conversion
 - [ ] `bun run devcheck` passes

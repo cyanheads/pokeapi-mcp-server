@@ -87,6 +87,11 @@ describe('getItem', () => {
       shortEffectText: 'Restores 1/16 max HP each turn.',
       effectTextVersionGroup: null,
       attributes: ['holdable', 'holdable-passive'],
+      flingEffect: null,
+      heldBy: [
+        { pokemon: 'snorlax', versions: null },
+        { pokemon: 'munchlax', versions: null },
+      ],
       heldByPokemon: ['snorlax', 'munchlax'],
       spriteUrl: 'http://example.com/leftovers.png',
       machines: [],
@@ -116,6 +121,8 @@ describe('getItem', () => {
       shortEffectText: 'Catches any Pokémon.',
       effectTextVersionGroup: null,
       attributes: ['countable'],
+      flingEffect: null,
+      heldBy: [],
       heldByPokemon: [],
       spriteUrl: null,
       machines: [],
@@ -140,6 +147,8 @@ describe('getItem', () => {
       shortEffectText: null,
       effectTextVersionGroup: null,
       attributes: [],
+      flingEffect: null,
+      heldBy: [],
       heldByPokemon: [],
       spriteUrl: null,
       machines: [],
@@ -162,6 +171,80 @@ describe('getItem machines', () => {
     http.install();
     initPokeApiService(mockAppConfig, createInMemoryStorage());
   });
+
+  it('preserves version details, unknowns and Fling effect without extra reads', async () => {
+    const { items } = JSON.parse(
+      readFileSync(new URL('../fixtures/domain-captures.json', import.meta.url), 'utf8'),
+    );
+    http.restore();
+    http = handlerHttp({
+      'item/leftovers': {
+        ...items.leftovers,
+        fling_effect: { name: 'burn' },
+        held_by_pokemon: [
+          {
+            pokemon: { name: 'chansey' },
+            version_details: [
+              { version: { name: 'platinum' }, rarity: 5 },
+              { version: { name: 'red' }, rarity: 0 },
+              { version: { name: 'gold' } },
+            ],
+          },
+          { pokemon: { name: 'happiny' } },
+        ],
+      },
+    });
+    http.install();
+    const result = await runToolContract(getItem, {
+      identifier: 'leftovers',
+      version_group: 'scarlet-violet',
+    });
+    expect(result.structuredContent).toMatchObject({
+      flingEffect: 'burn',
+      heldByPokemon: ['chansey', 'happiny'],
+      heldBy: [
+        {
+          pokemon: 'chansey',
+          versions: [
+            { version: 'platinum', rarity: 5 },
+            { version: 'red', rarity: 0 },
+            { version: 'gold', rarity: null },
+          ],
+        },
+        { pokemon: 'happiny', versions: null },
+      ],
+    });
+    for (const label of [
+      'Fling Effect:** burn',
+      'chansey: platinum 5%, red 0%, gold unknown',
+      'happiny: Version data unavailable.',
+    ])
+      expect(textOf(result)).toContain(label);
+    expect(paths()).toEqual(['/api/v2/item/leftovers', '/api/v2/version-group/scarlet-violet']);
+  });
+
+  it.each([true, false])(
+    'distinguishes a recorded empty holder list from missing data (recorded: %s)',
+    async (recorded) => {
+      const { items } = JSON.parse(
+        readFileSync(new URL('../fixtures/domain-captures.json', import.meta.url), 'utf8'),
+      );
+      http.restore();
+      http = handlerHttp({
+        'item/leftovers': { ...items.leftovers, held_by_pokemon: recorded ? [] : undefined },
+      });
+      http.install();
+      const result = await runToolContract(getItem, { identifier: 'leftovers' });
+      expect(result.structuredContent).toMatchObject({
+        heldBy: recorded ? [] : null,
+        heldByPokemon: [],
+        flingEffect: null,
+      });
+      expect(textOf(result)).toContain(
+        recorded ? 'No known holders.' : 'Wild holder data unavailable.',
+      );
+    },
+  );
 
   it('lists the move TM25 teaches in each of its 25 version groups on both surfaces', async () => {
     const result = await runToolContract(getItem, { identifier: 'tm25' });
@@ -256,6 +339,8 @@ describe('getItem machines', () => {
         shortEffectText: null,
         effectTextVersionGroup,
         attributes: [],
+        flingEffect: null,
+        heldBy: [],
         heldByPokemon: [],
         spriteUrl: null,
         machines,

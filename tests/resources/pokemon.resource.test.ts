@@ -44,7 +44,23 @@ describe('pokemonResource', () => {
       getPokemon.input.parse({ identifier: 'clefairy' }),
       createMockContext({ errors: getPokemon.errors }),
     );
+    expect(resource).toEqual(tool);
+    expect(http.calls.map(({ request }) => new URL(request.url).pathname)).toContain(
+      '/api/v2/ability/overgrow',
+    );
     expect(resource).toMatchObject({
+      sections: [
+        'stats',
+        'breeding',
+        'dex',
+        'history',
+        'abilities',
+        'evolution',
+        'sprites',
+        'varieties',
+        'heldItems',
+      ],
+      heldItems: null,
       pastTypes: [{ throughGeneration: 'generation-v', types: ['normal'] }],
       pastStats: [
         {

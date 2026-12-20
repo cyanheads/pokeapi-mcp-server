@@ -88,6 +88,152 @@ describe('getPokemon', () => {
     expect((failure as McpError).data?.reason).not.toBe('not_found');
   });
 
+  it.each([
+    ['stats', ['heightDm', 'weightHg', 'stats'], '## Base Stats', 2],
+    [
+      'breeding',
+      [
+        'eggGroups',
+        'hatchCounter',
+        'genderRate',
+        'captureRate',
+        'growthRate',
+        'baseHappiness',
+        'isBaby',
+      ],
+      '**Baby:** No',
+      2,
+    ],
+    [
+      'dex',
+      [
+        'pokedexNumbers',
+        'genus',
+        'isLegendary',
+        'isMythical',
+        'speciesFlavorText',
+        'flavorTextVersion',
+      ],
+      '**Flavor text (shield)',
+      2,
+    ],
+    ['history', ['pastTypes', 'pastAbilities', 'pastStats'], '## Past Generations', 2],
+    ['abilities', ['abilities'], '## Abilities', 4],
+    ['evolution', ['evolutionChain'], '## Evolution Chain', 3],
+    ['sprites', ['sprites'], '## Sprites', 2],
+    ['varieties', ['varieties'], '## Varieties', 2],
+    ['heldItems', ['heldItems'], 'Wild item data unavailable.', 2],
+  ] as const)(
+    'selects only %s, reads its dependencies once and skips unrelated notices',
+    async (section, fields, label, reads) => {
+      const { result, text } = await dossier({
+        identifier: 'bulbasaur',
+        sections: [section, section],
+        game_version: 'missing',
+      });
+      expect(result.sections).toEqual([section]);
+      expect(Object.keys(result).sort()).toEqual(
+        [
+          'id',
+          'name',
+          'speciesId',
+          'resolvedFromSpecies',
+          'types',
+          'generation',
+          'moves',
+          'moveCount',
+          'sections',
+          'notices',
+          ...fields,
+        ].sort(),
+      );
+      expect(text).toContain(label);
+      expect(text).toContain(`**Sections:** ${section}\n`);
+      expect(text.includes('No English flavor text matches')).toBe(section === 'dex');
+      expect(http.calls).toHaveLength(reads);
+    },
+  );
+
+  it.each([{ include_moves: true }, { version_group: 'scarlet-violet' }])(
+    'keeps moves with no optional fields and %j',
+    async (options) => {
+      const { result, text } = await dossier({
+        identifier: 'charmander',
+        sections: [],
+        ...options,
+      });
+      expect(result).toMatchObject({ sections: [], moveCount: 1 });
+      expect(result.moves[0]).toMatchObject({ name: 'dragon-claw' });
+      expect(text).toContain('dragon-claw');
+      expect(text).not.toMatch(
+        /Genus|Flavor text|Baby|Base Stats|Abilities|Past Generations|Sprites|Evolution Chain|Varieties|Held Items|undefined/,
+      );
+    },
+  );
+
+  it('names every available section for an invalid choice', () => {
+    const parsed = getPokemon.input.safeParse({ identifier: 'pikachu', sections: ['moves'] });
+    for (const section of [
+      'stats',
+      'breeding',
+      'dex',
+      'history',
+      'abilities',
+      'evolution',
+      'sprites',
+      'varieties',
+      'heldItems',
+    ])
+      expect(parsed.error?.message).toContain(section);
+  });
+
+  it.each([true, false])(
+    'preserves wild holdings including empty lists (populated: %s)',
+    async (populated) => {
+      const { pokemon } = JSON.parse(
+        readFileSync(new URL('../fixtures/domain-captures.json', import.meta.url), 'utf8'),
+      );
+      http.restore();
+      http = handlerHttp({
+        'pokemon/bulbasaur': {
+          ...pokemon.bulbasaur,
+          held_items: populated
+            ? [
+                {
+                  item: { name: 'lucky-egg' },
+                  version_details: [
+                    { version: { name: 'platinum' }, rarity: 5 },
+                    { version: { name: 'diamond' }, rarity: 0 },
+                  ],
+                },
+                { item: { name: 'stone' }, version_details: [] },
+              ]
+            : [],
+        },
+      });
+      http.install();
+      const { result, text } = await dossier({ identifier: 'bulbasaur', game_version: 'red' });
+      expect(result.heldItems).toEqual(
+        populated
+          ? [
+              {
+                item: 'lucky-egg',
+                versions: [
+                  { version: 'platinum', rarity: 5 },
+                  { version: 'diamond', rarity: 0 },
+                ],
+              },
+              { item: 'stone', versions: [] },
+            ]
+          : [],
+      );
+      expect(text).toContain(
+        populated ? 'lucky-egg: platinum 5%, diamond 0%' : 'No wild held items listed.',
+      );
+      if (populated) expect(text).toContain('stone: No versions listed.');
+    },
+  );
+
   it('returns dossier for a well-known Pokémon by name', async () => {
     const ctx = createMockContext({ errors: getPokemon.errors, tenantId: 'test-tenant' });
     const input = getPokemon.input.parse({ identifier: 'bulbasaur' });
@@ -96,8 +242,8 @@ describe('getPokemon', () => {
     expect(result.id).toBe(1);
     expect(result.name).toBe('bulbasaur');
     expect(result.types).toContain('grass');
-    expect(result.stats.length).toBeGreaterThan(0);
-    expect(result.abilities.length).toBeGreaterThan(0);
+    expect(result.stats?.length).toBeGreaterThan(0);
+    expect(result.abilities?.length).toBeGreaterThan(0);
     expect(result.moveCount).toBeGreaterThan(0);
     expect(result.moves).toHaveLength(0); // include_moves defaults to false
     expect(
@@ -114,8 +260,8 @@ describe('getPokemon', () => {
     expect(typeof result.isLegendary).toBe('boolean');
     expect(typeof result.isMythical).toBe('boolean');
     expect(result.evolutionChain).not.toBeNull();
-    expect(result.varieties.length).toBeGreaterThan(0);
-    expect(result.eggGroups.length).toBeGreaterThan(0);
+    expect(result.varieties?.length).toBeGreaterThan(0);
+    expect(result.eggGroups?.length).toBeGreaterThan(0);
   }, 15000);
 
   it('accepts PokéAPI Pokémon-record ID as a string identifier', async () => {
@@ -524,7 +670,7 @@ describe('getPokemon', () => {
     // Species data comes from the base species (pikachu)
     expect(result.generation).toBe('generation-i');
     expect(result.captureRate).toBeGreaterThan(0);
-    expect(result.varieties.length).toBeGreaterThan(1); // pikachu has many forms
+    expect(result.varieties?.length).toBeGreaterThan(1); // pikachu has many forms
   }, 20000);
 
   it('throws McpError (NotFound) for unknown identifier with data.reason populated', async () => {
@@ -544,6 +690,16 @@ describe('getPokemon', () => {
 
   it('formats output with key fields included', () => {
     const result = getPokemon.output.parse({
+      sections: [
+        'stats',
+        'breeding',
+        'dex',
+        'history',
+        'abilities',
+        'evolution',
+        'sprites',
+        'varieties',
+      ],
       id: 1,
       name: 'bulbasaur',
       resolvedFromSpecies: null,
@@ -618,6 +774,16 @@ describe('getPokemon', () => {
 
   it('formats evolution chain correctly', () => {
     const result = getPokemon.output.parse({
+      sections: [
+        'stats',
+        'breeding',
+        'dex',
+        'history',
+        'abilities',
+        'evolution',
+        'sprites',
+        'varieties',
+      ],
       id: 1,
       name: 'bulbasaur',
       resolvedFromSpecies: null,
@@ -688,6 +854,16 @@ describe('getPokemon', () => {
       evolvesTo: [],
     };
     const result = getPokemon.output.parse({
+      sections: [
+        'stats',
+        'breeding',
+        'dex',
+        'history',
+        'abilities',
+        'evolution',
+        'sprites',
+        'varieties',
+      ],
       id: 1,
       name: 'bulbasaur',
       resolvedFromSpecies: null,

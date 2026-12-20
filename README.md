@@ -1,19 +1,19 @@
 <div align="center">
   <h1>@cyanheads/pokeapi-mcp-server</h1>
   <p><b>Look up Pokémon, moves, abilities, items, natures, and type matchups from PokéAPI v2 via MCP. STDIO or Streamable HTTP.</b>
-  <div>7 Tools • 2 Resources • 1 Prompt</div>
+  <div>8 Tools • 2 Resources • 1 Prompt</div>
   </p>
 </div>
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.3.2-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/pokeapi-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.4.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/pokeapi-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/pokeapi-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.0.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-0.3.2-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/pokeapi-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.5.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/pokeapi-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/pokeapi-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
 </div>
 
 <div align="center">
 
-[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/pokeapi-mcp-server/releases/latest/download/pokeapi-mcp-server.mcpb) [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=pokeapi-mcp-server&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBjeWFuaGVhZHMvcG9rZWFwaS1tY3Atc2VydmVyIl19) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=for-the-badge&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22pokeapi-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Fpokeapi-mcp-server%22%5D%7D)
+[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/pokeapi-mcp-server/releases/latest/download/pokeapi-mcp-server.mcpb) [![Install in Codex](https://img.shields.io/badge/Install_in-Codex-000000?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU%2BT3BlbkFJPC90aXRsZT48cGF0aCBmaWxsPSJ3aGl0ZSIgZD0iTTIyLjI4MTkgOS44MjExYTUuOTg0NyA1Ljk4NDcgMCAwIDAtLjUxNTctNC45MTA4IDYuMDQ2MiA2LjA0NjIgMCAwIDAtNi41MDk4LTIuOUE2LjA2NTEgNi4wNjUxIDAgMCAwIDQuOTgwNyA0LjE4MThhNS45ODQ3IDUuOTg0NyAwIDAgMC0zLjk5NzcgMi45IDYuMDQ2MiA2LjA0NjIgMCAwIDAgLjc0MjcgNy4wOTY2IDUuOTggNS45OCAwIDAgMCAuNTExIDQuOTEwNyA2LjA1MSA2LjA1MSAwIDAgMCA2LjUxNDYgMi45MDAxQTUuOTg0NyA1Ljk4NDcgMCAwIDAgMTMuMjU5OSAyNGE2LjA1NTcgNi4wNTU3IDAgMCAwIDUuNzcxOC00LjIwNTggNS45ODk0IDUuOTg5NCAwIDAgMCAzLjk5NzctMi45MDAxIDYuMDU1NyA2LjA1NTcgMCAwIDAtLjc0NzUtNy4wNzI5em0tOS4wMjIgMTIuNjA4MWE0LjQ3NTUgNC40NzU1IDAgMCAxLTIuODc2NC0xLjA0MDhsLjE0MTktLjA4MDQgNC43NzgzLTIuNzU4MmEuNzk0OC43OTQ4IDAgMCAwIC4zOTI3LS42ODEzdi02LjczNjlsMi4wMiAxLjE2ODZhLjA3MS4wNzEgMCAwIDEgLjAzOC4wNTJ2NS41ODI2YTQuNTA0IDQuNTA0IDAgMCAxLTQuNDk0NSA0LjQ5NDR6bS05LjY2MDctNC4xMjU0YTQuNDcwOCA0LjQ3MDggMCAwIDEtLjUzNDYtMy4wMTM3bC4xNDIuMDg1MiA0Ljc4MyAyLjc1ODJhLjc3MTIuNzcxMiAwIDAgMCAuNzgwNiAwbDUuODQyOC0zLjM2ODV2Mi4zMzI0YS4wODA0LjA4MDQgMCAwIDEtLjAzMzIuMDYxNUw5Ljc0IDE5Ljk1MDJhNC40OTkyIDQuNDk5MiAwIDAgMS02LjE0MDgtMS42NDY0ek0yLjM0MDggNy44OTU2YTQuNDg1IDQuNDg1IDAgMCAxIDIuMzY1NS0xLjk3MjhWMTEuNmEuNzY2NC43NjY0IDAgMCAwIC4zODc5LjY3NjVsNS44MTQ0IDMuMzU0My0yLjAyMDEgMS4xNjg1YS4wNzU3LjA3NTcgMCAwIDEtLjA3MSAwbC00LjgzMDMtMi43ODY1QTQuNTA0IDQuNTA0IDAgMCAxIDIuMzQwOCA3Ljg3MnptMTYuNTk2MyAzLjg1NThMMTMuMTAzOCA4LjM2NCAxNS4xMTkyIDcuMmEuMDc1Ny4wNzU3IDAgMCAxIC4wNzEgMGw0LjgzMDMgMi43OTEzYTQuNDk0NCA0LjQ5NDQgMCAwIDEtLjY3NjUgOC4xMDQydi01LjY3NzJhLjc5Ljc5IDAgMCAwLS40MDctLjY2N3ptMi4wMTA3LTMuMDIzMWwtLjE0Mi0uMDg1Mi00Ljc3MzUtMi43ODE4YS43NzU5Ljc3NTkgMCAwIDAtLjc4NTQgMEw5LjQwOSA5LjIyOTdWNi44OTc0YS4wNjYyLjA2NjIgMCAwIDEgLjAyODQtLjA2MTVsNC44MzAzLTIuNzg2NmE0LjQ5OTIgNC40OTkyIDAgMCAxIDYuNjgwMiA0LjY2ek04LjMwNjUgMTIuODYzbC0yLjAyLTEuMTYzOGEuMDgwNC4wODA0IDAgMCAxLS4wMzgtLjA1NjdWNi4wNzQyYTQuNDk5MiA0LjQ5OTIgMCAwIDEgNy4zNzU3LTMuNDUzN2wtLjE0Mi4wODA1TDguNzA0IDUuNDU5YS43OTQ4Ljc5NDggMCAwIDAtLjM5MjcuNjgxM3ptMS4wOTc2LTIuMzY1NGwyLjYwMi0xLjQ5OTggMi42MDY5IDEuNDk5OHYyLjk5OTRsLTIuNTk3NCAxLjQ5OTctMi42MDY3LTEuNDk5N1oiLz48L3N2Zz4%3D)](https://developers.openai.com/codex/mcp) [![Install in GitHub Copilot](https://img.shields.io/badge/Install_in-GitHub_Copilot-000000?style=for-the-badge&logo=githubcopilot&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22pokeapi-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Fpokeapi-mcp-server%22%5D%7D)
 
 [![Framework](https://img.shields.io/badge/Built%20on-@cyanheads/mcp--ts--core-67E8F9?style=flat-square)](https://www.npmjs.com/package/@cyanheads/mcp-ts-core)
 
@@ -29,19 +29,20 @@
 
 ## Overview
 
-Pokémon game data from PokéAPI: Pokémon, moves, abilities, items, and natures. Get a complete Pokémon profile in one call (stats, abilities, evolution, sprites), filter by generation, type, pokédex, or egg group, and compute dual-type matchups.
+Look up Pokémon game data from PokéAPI. Compare selected stats across forms, find moves by type or damage class, and check how a dual typing changes a matchup. A full Pokémon profile includes abilities, evolution paths, sprites and wild held items.
 
 ### Tools
 
 | Tool | Description |
 |:-----|:------------|
-| `pokeapi_get_pokemon` | Denormalized Pokémon dossier in one call — stats, types, abilities, earlier-generation typing, abilities, and stats, evolution chain, sprites, and species data |
+| `pokeapi_get_pokemon` | Full Pokémon dossier or selected sections, including stats, breeding, evolution, history and wild held items |
 | `pokeapi_get_type_matchups` | Computed offensive and defensive type effectiveness for one type, two types, or a Pokémon, with correctly composed dual-type matchups, current or as of an earlier generation |
-| `pokeapi_get_move` | Move details — type, damage class, power, accuracy, PP, priority, stat changes, effect text, and the TM, TR, or HM that teaches it per version group |
+| `pokeapi_get_move` | Move stats, battle effects, historical values, learners and the TM, TR or HM that teaches the move per version group |
 | `pokeapi_get_ability` | Ability details — effect text and the Pokémon that have it, with hidden-ability flag and slot |
-| `pokeapi_get_item` | Item details — effect text, category, versioned prices, fling power, attributes, common holders, and the move a TM, TR, or HM teaches per version group |
+| `pokeapi_get_item` | Item effects, prices, Fling, wild holders by game and the move a TM, TR or HM teaches per version group |
 | `pokeapi_get_nature` | Nature details — stat boost/penalty and berry flavor preferences; lists all 25 when called without an identifier |
 | `pokeapi_find_pokemon` | Filter Pokémon by generation, type, pokédex, or egg group, with name-token matching and pagination |
+| `pokeapi_find_moves` | Find moves by current type, damage class or generation of introduction, with name filtering and pagination |
 
 ### Resources
 
@@ -69,16 +70,22 @@ For a type opponent, use `"opponent": "electric", "opponent_kind": "type"`. Retr
 
 ## Capability reference
 
+Record IDs accept positive decimal digits, optional leading zeros and a leading `#` (`#0025` resolves to `25`). Use `%23` in a resource URI. Signed, grouped and decimal strings such as `25.0` are invalid IDs.
+
+On Pokémon, moves and items, `version_group` accepts a group name or a unique game title such as `Legends: Z-A`. A blank value has the same effect as omission. An `invalid_version_group` error lists the accepted names when available. If a title needs the catalog and PokéAPI cannot supply it, retry when the service is available.
+
 ### `pokeapi_get_pokemon` <sub>tool</sub>
 
 - Accepts a name (including display spellings such as `Mr. Mime`) or numeric PokéAPI Pokémon-record ID as `identifier`; an unknown entry returns `not_found`. A species name resolves to its default variety (`deoxys` returns `deoxys-normal`, with `resolvedFromSpecies: "deoxys"`).
 - Returns stats, types, ability effects, sprites, evolution chain (every `evolutionDetails` alternative), varieties, capture and growth rates, gender ratio, and legendary/mythical flags in one dossier.
+- Omit `sections` for the full dossier. Select any of `stats`, `breeding`, `dex`, `history`, `abilities`, `evolution`, `sprites`, `varieties` and `heldItems`. For example, `{"identifier":"garchomp","sections":["stats","breeding"]}` skips evolution and ability requests. `[]` keeps identity, types, generation, notices, the selected section names and independent move fields. Repeated sections appear once.
+- `heldItems` lists each item with its game versions and rarity percentages. `null` means unknown and `[]` means no entries were recorded. Chansey holds a Lucky Egg in Platinum at 5%.
 - Each evolution stage's `trigger`, `minLevel`, `item`, and `condition` summarize its first `isDefault` alternative, else its first; `condition` lists every populated requirement of that alternative as comma-separated phrases. `evolutionDetails` holds every alternative with its full requirements.
 - `pastTypes`, `pastAbilities`, and `pastStats` hold the earlier-generation typing, ability slots, and base stats and effort yields as PokéAPI records them, oldest first, each tagged `throughGeneration`. `pastTypes` entries are complete; `pastAbilities` and `pastStats` list only what changed, and a slot or stat an entry omits takes its value from the next later entry that lists it, else the current data. Generation I lists `special` as its own stat with effort 0.
 - `id` preserves Pokémon-record identity, including forms. `speciesId` is the National Pokédex number; `pokedexNumbers` lists Pokédex entries as `{ pokedex, entryNumber }`. Breeding data includes nullable `hatchCounter` and `baseHappiness`, plus `isBaby`. Alolan Raichu keeps record ID 10100 while reporting species ID 26.
 - `include_moves` (default `false`) adds each move's learn methods, levels, and `versionGroup`, selecting the latest group per move and method by PokéAPI's chronology. Distinct levels within that group are retained. `moveCount` always counts distinct moves across all groups.
-- `version_group` (such as `scarlet-violet`) implies move inclusion and selects that group's recorded methods and levels. A known group with no moves returns an empty list and a notice; an unknown group returns `invalid_version_group`. If default-summary chronology metadata is unavailable, a notice identifies the fallback to each move and method's last group in source order.
-- `game_version` selects English flavor text independently of moves, by PokéAPI version name or in-game title (`omega-ruby`, `Fire Red`, `Let's Go, Pikachu!`); a blank value counts as omitted. `flavorTextVersion` names its source. A missing match, including an unknown version, keeps the successful dossier and reports the fallback to the last English entry in PokéAPI source order. Both text fields are null when no English entry exists. A soft hyphen before a line break rejoins its word.
+- A nonblank `version_group` (such as `scarlet-violet`) implies move inclusion and selects that group's recorded methods and levels. A known group with no moves returns an empty list and a notice; an unknown group returns `invalid_version_group`. If default-summary chronology metadata is unavailable, a notice identifies the fallback to each move and method's last group in source order.
+- Within `dex`, `game_version` selects English flavor text independently of moves, by PokéAPI version name or in-game title (`omega-ruby`, `Fire Red`, `Let's Go, Pikachu!`); a blank value counts as omitted. `flavorTextVersion` names its source. A missing match, including an unknown version, keeps the successful dossier and reports the fallback to the last English entry in PokéAPI source order. Both text fields are null when no English entry exists. A soft hyphen before a line break rejoins its word.
 
 ---
 
@@ -97,6 +104,8 @@ For a type opponent, use `"opponent": "electric", "opponent_kind": "type"`. Retr
 
 - Accepts a move name (such as `King’s Shield`) or numeric ID; an unknown entry returns `not_found`.
 - Returns type, damage class, power, accuracy, PP, priority, target, stat changes, and secondary-effect chance, plus full and short English effect text. `power` and `accuracy` are null when the move has none, including where PokéAPI lists a placeholder 0.
+- `generation` identifies when the move debuted. `meta` reports category, ailment, raw chances, critical-hit rate, drain, healing, and hit and turn ranges. Missing metadata is `null`. A raw chance of zero can accompany a guaranteed effect on a successful hit, as with Thunder Wave. Read the effect text for conditions.
+- Each `pastValues` row reports values **before** the named version group. Thunderbolt had 95 power before `x-y`. Null fields have no previous value recorded at that boundary. Explicit zeros are retained. A `version_group` filter affects only machine rows.
 - When PokéAPI has no English effect description, `effectText` falls back to the latest English in-game text, named by `effectTextVersionGroup` (null for PokéAPI's own description or when there is no text); `shortEffectText` is then null.
 - `statChanges` lists the stage changes PokéAPI records; it does not say whether they land on the user or the target, or under what condition, so read `effectText` for both.
 - `machines` lists the TM, TR, or HM that teaches the move per version group, in upstream order, as `{ versionGroup, item }`. `version_group` (such as `scarlet-violet`) limits the rows to one group; an unknown group returns `invalid_version_group`, and a known group with no row returns an empty list and a notice. A row whose machine record failed, ran late, or was skipped while PokéAPI rate-limits requests has a null `item` and a notice in `notices`.
@@ -115,7 +124,7 @@ For a type opponent, use `"opponent": "electric", "opponent_kind": "type"`. Retr
 ### `pokeapi_get_item` <sub>tool</sub>
 
 - Accepts an item name (such as `Poké Ball`) or numeric ID
-- Returns category, fling power, attributes (holdable, consumable, etc.), sprite URL, effect text, and Pokémon that commonly hold it
+- Returns category, Fling power and effect (`flingEffect`), attributes, sprite URL, effect text and the `heldByPokemon` name list. `heldBy` pairs each holder with version-specific rarity percentages, independent of `version_group`. Missing data is `null` and a recorded empty list is `[]`.
 - When PokéAPI has no English effect description, `effectText` falls back to the latest English in-game text, named by `effectTextVersionGroup`. Placeholder text (`N/A`, rows of dashes, unfilled game-text variables) is skipped, so those items keep no effect text.
 - `machines` lists the move a TM, TR, or HM teaches per version group as `{ versionGroup, move }`, in upstream order; it is empty for other items. `version_group` limits the rows to one group and behaves as on `pokeapi_get_move`. A machine's effect text is one description for every version group and can name a different move than a given row, so read the rows for a particular game.
 - `prices` lists every version/currency row (`versionGroup`, `currency`, `purchasePrice`, `sellPrice`); null means not purchasable/sellable there, and an empty list means no price records. `cost` is the legacy Pokédollar cost, or null.
@@ -133,7 +142,7 @@ For a type opponent, use `"opponent": "electric", "opponent_kind": "type"`. Retr
 
 ### `pokeapi_find_pokemon` <sub>tool</sub>
 
-- Requires at least one of `generation`, `type`, `pokedex`, and `egg_group`, combined with AND logic; `query` (at most 100 characters) adds per-token name matching within them. An `invalid_filter` error names the failed filter and lists its accepted names when the catalog is available.
+- Combine `generation`, `type`, `pokedex` and `egg_group` with AND. Within a category, `query` matches every whitespace-separated token in any order after folding display spellings (`Mr. Mime`, `Flabébé`, `Nidoran♀`). Digits in a query are literal substrings. Queries are limited to 100 characters. A nonblank query that folds to no tokens returns `invalid_filter`, as does an unknown category value. The latter lists valid names when available.
 - Egg groups accept in-game names such as `Field`, `Water 1`, and `Amorphous`; `appliedFilters` reports their canonical PokéAPI names. Regions with multiple dexes need a specific `pokedex`, such as `original-sinnoh` or `extended-sinnoh`.
 - Returns `id` and `name` entries for follow-up `pokeapi_get_pokemon` calls, with `totalCount` before paging. Type-only searches include forms; generation, pokédex, and egg-group filters return species. A `pokedex` filter also returns each species' regional `entryNumber` and sorts by that number before paging, including mixed-filter searches. Searches without a dex retain PokéAPI ID order.
 - `appliedFilters` echoes the filters, query tokens, `limit`, and `offset` that were applied. A call with no category returns no entries and a notice saying one is required.
@@ -141,9 +150,17 @@ For a type opponent, use `"opponent": "electric", "opponent_kind": "type"`. Retr
 
 ---
 
+### `pokeapi_find_moves` <sub>tool</sub>
+
+- Supply at least one of `type`, `damage_class` (`physical`, `special` or `status`) and `generation`. Type and damage class are current. Generation is when the move debuted. All supplied categories must match.
+- `{"type":"electric","damage_class":"special","query":"bolt"}` finds moves including `thunderbolt`. Pass a returned `name` or `id` to `pokeapi_get_move`. IDs can have gaps, including Shadow moves starting at 10001.
+- `moves` is ordered by ID. `shown` counts this page and `totalCount` counts all matches. `query`, `limit`, `offset`, `appliedFilters`, `invalid_filter` and notices follow `pokeapi_find_pokemon`. Without a category, the result is empty with guidance.
+
+---
+
 ### `pokeapi://pokemon/{identifier}` <sub>resource</sub>
 
-- Same payload as `pokeapi_get_pokemon` with `include_moves` fixed to `false`, including `pastTypes`, `pastAbilities`, and `pastStats`
+- Returns all nine sections of `pokeapi_get_pokemon` with `include_moves` fixed to `false`, including `heldItems`, `pastTypes`, `pastAbilities` and `pastStats`.
 - `identifier` is a name or PokéAPI Pokémon-record ID, including form IDs; a species name resolves to its default variety. URI variables are percent-decoded once: `pokeapi://pokemon/mr%2Dmime` resolves to Mr. Mime. Malformed escapes return a validation error; double-encoded values remain misses
 - `not_found` when the identifier matches no Pokémon record and no species
 
@@ -164,9 +181,9 @@ Built on [`@cyanheads/mcp-ts-core`](https://github.com/cyanheads/mcp-ts-core): s
 PokéAPI-specific:
 
 - Keyless and read-only — no API key, no auth, no configuration required to run
-- Graph-walk consolidation — `pokeapi_get_pokemon` fans out across `/pokemon`, `/pokemon-species`, `/evolution-chain`, and N `/ability` endpoints in two parallel tiers, returning one object
+- Each tool or resource call shares a 50-second deadline across PokéAPI requests, response bodies, retries and waits. A rate limit that requires a longer wait returns immediately. Machine, move chronology and catalog lookups keep their shorter three-second budgets within that deadline.
 - Aggressive caching — PokéAPI data is static game data; responses are cached with a configurable TTL (default 6 h) to respect PokéAPI's fair-use policy
-- Input normalization — folds display names by lowercasing, removing diacritics, apostrophes, periods, and colons, mapping `♀`/`♂` to `-f`/`-m`, and hyphenating whitespace. The result must contain only letters `a`–`z`, digits, or hyphens and fit within 100 characters. Invalid identifiers return `not_found` without a record request; an invalid search filter returns `invalid_filter` and may fetch its separate vocabulary for recovery
+- Name matching folds case, accents, apostrophes, periods and colons. Spaces, Unicode dash punctuation, underscores and commas in names map to hyphens. `♀` and `♂` map to `-f` and `-m`. Canonical double hyphens are preserved. Record names must fit in 100 characters and use only `a`–`z`, digits or hyphens. Invalid names return `not_found` before a record request. A search can still read a category catalog to explain `invalid_filter`.
 - English-first — `effect_entries` and `flavor_text_entries` are always filtered to `language.name === 'en'`; absent entries surface as `null` rather than a foreign-language string
 
 Agent-friendly output:
@@ -214,7 +231,7 @@ No API key is required. For Docker or a source build, see [Running the server](#
 |:---------|:------------|:--------|
 | `POKEAPI_BASE_URL` | PokéAPI base URL — override for local mirrors or proxies. | `https://pokeapi.co/api/v2` |
 | `POKEAPI_CACHE_TTL_SECONDS` | How long to cache PokéAPI responses (seconds). | `21600` (6 h) |
-| `POKEAPI_REQUEST_TIMEOUT_MS` | Per-request timeout in milliseconds. | `10000` |
+| `POKEAPI_REQUEST_TIMEOUT_MS` | Per-attempt timeout in milliseconds, within the shared 50-second call deadline. | `10000` |
 | `MCP_TRANSPORT_TYPE` | Transport: `stdio` or `http`. | `stdio` |
 | `MCP_SESSION_MODE` | HTTP session mode: `auto`, `stateful`, or `stateless`. | `stateless` |
 | `MCP_HTTP_PORT` | Port for HTTP server. | `3010` |
@@ -223,9 +240,16 @@ No API key is required. For Docker or a source build, see [Running the server](#
 | `LOGS_DIR` | Directory for log files (Node.js only). | `<project-root>/logs` |
 | `LOG_TOOL_FAILURE_PAYLOADS` | Log failed-call input and result, redacted by key name and capped at `LOG_TOOL_FAILURE_PAYLOAD_MAX_BYTES` (default `16384`). Secrets inside free-form values are not redacted. | `false` |
 | `OTEL_ENABLED` | Enable [OpenTelemetry instrumentation](https://github.com/cyanheads/mcp-ts-core/tree/main/docs/telemetry). | `false` |
+| `MCP_USAGE_REPORTING` | **Off unless set to `true`.** Send the server's author a daily summary of tool-call counts, failure types, and latency. Excludes argument values, results, and error messages. Respects `DO_NOT_TRACK`. See [Usage reports](#usage-reports). | Unset (off) |
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | OTLP log export endpoint. | Unset |
 
 See [`.env.example`](./.env.example) for the full list of optional overrides.
+
+### Usage reports
+
+Usage reports are **off by default**. Set `MCP_USAGE_REPORTING=true` to opt in. Setting `DO_NOT_TRACK` to any value except `0`, `false`, `no`, or `off` keeps reports off.
+
+Once a day and at shutdown, the server sends tool-call counts, failure types, latency, server and runtime versions, OS, and CPU architecture to `https://telemetry.cyanheads.com/v1/reports`. A keyed hash of a random ID identifies the installation. Reports exclude argument values, results, error messages, environment values, and hostnames. Set `MCP_USAGE_REPORTING_ENDPOINT` to use your own receiver. [Full report format](https://github.com/cyanheads/mcp-ts-core/blob/main/framework-skills/api-telemetry/SKILL.md#usage-reports).
 
 ### Self-hosting for high-volume use
 

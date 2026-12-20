@@ -14,8 +14,11 @@ import {
 import type { StorageService } from '@cyanheads/mcp-ts-core/storage';
 import { fetchWithTimeout, withRetry } from '@cyanheads/mcp-ts-core/utils';
 import { getServerConfig } from '../../config/server-config.js';
-import { effectTextOf, foldFlavorText } from './effect-text.js';
+import { remainingCallMs } from './call-deadline.js';
+import { dossierSections } from './dossier-sections.js';
+import { effectTextOf } from './effect-text.js';
 import { walkEvolutionChain } from './evolution-chain.js';
+import { MAX_IDENTIFIER_LENGTH, normalizeIdentifier, versionKey } from './identifiers.js';
 import {
   MachineReadPause,
   type MachineReadSettings,
@@ -40,11 +43,9 @@ import type {
   MoveDetails,
   NamedResource,
   NatureDetails,
-  PokemonAbilityRef,
   PokemonDossier,
   PokemonListEntry,
   PokemonMoveSummary,
-  PokemonStat,
   RawAbility,
   RawEggGroup,
   RawEvolutionChain,
@@ -61,12 +62,9 @@ import type {
   TypeMatchups,
   TypeSetMatchups,
 } from './types.js';
+import { DOSSIER_SECTIONS, type DossierSection } from './types.js';
 import { isUpstreamUnavailable } from './upstream-failure.js';
-
-/**
- * Longest normalized identifier sent upstream. The bound limits the request path and cache key.
- */
-export const MAX_IDENTIFIER_LENGTH = 100;
+import { wildVersions } from './wild-versions.js';
 
 /** PokéAPI's name and ID alphabet — the only identifiers safe to use as a storage key. */
 const CANONICAL_IDENTIFIER = /^[a-z0-9-]+$/;
@@ -95,6 +93,15 @@ const filterCatalogPage = z.object({
   results: z.array(z.object({ name: z.string().regex(CANONICAL_IDENTIFIER) })),
 });
 
+const moveCategory = z.object({
+  moves: z.array(
+    z
+      .object({ name: z.string().min(1), url: z.string() })
+      .transform(({ name, url }) => ({ id: trailingId(url), name }))
+      .refine(({ id }) => Number.isSafeInteger(id) && id > 0),
+  ),
+});
+
 const versionGroupMetadata = z.object({
   name: z.string(),
   order: z.number().int(),
@@ -104,7 +111,15 @@ const MOVE_CHRONOLOGY_TIMEOUT_MS = 3_000;
 const VERSION_GROUP_CONCURRENCY = 8;
 
 /** The supplied group name matches no PokéAPI version group. */
-export class UnknownVersionGroupError extends Error {}
+export class UnknownVersionGroupError extends Error {
+  readonly guidance: string;
+  constructor(names: string[] | undefined) {
+    super('No unique PokéAPI version group matches the supplied title.');
+    this.guidance = names
+      ? `Valid version-group names: ${names.join(', ')}.`
+      : 'The list of valid version-group names could not be retrieved.';
+  }
+}
 
 /** No PokéAPI generation matches the supplied name or ID. */
 export class UnknownGenerationError extends Error {
@@ -145,17 +160,7 @@ export class PokeApiService {
   // ---------------------------------------------------------------------------
 
   /** Folds in-game spellings into PokéAPI's name and ID format before validation. */
-  normalizeIdentifier(identifier: string | number): string {
-    return String(identifier)
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/\p{M}/gu, '')
-      .replace(/['’.:]/g, '')
-      .replaceAll('♀', '-f')
-      .replaceAll('♂', '-m')
-      .trim()
-      .replace(/\s+/g, '-');
-  }
+  readonly normalizeIdentifier = normalizeIdentifier;
 
   private requireIdentifier(resource: string, identifier: string | number): string {
     const id = this.normalizeIdentifier(identifier);
@@ -177,12 +182,17 @@ export class PokeApiService {
     const timeoutMs = this.requestTimeoutMs;
     const baseUrl = this.baseUrl;
     const result = await withRetry(
-      async () => {
-        const response = await fetchWithTimeout(`${baseUrl}/${path}`, timeoutMs, ctx, {
-          signal: ctx.signal,
-          headers: { Accept: 'application/json' },
-          expectedStatuses: [400, 404],
-        });
+      async ({ signal, remainingMs }) => {
+        const response = await fetchWithTimeout(
+          `${baseUrl}/${path}`,
+          Math.min(timeoutMs, remainingMs),
+          ctx,
+          {
+            signal,
+            headers: { Accept: 'application/json' },
+            expectedStatuses: [400, 404],
+          },
+        );
 
         const text = await response.text();
         if (/^\s*<(!DOCTYPE\s+html|html[\s>])/i.test(text)) {
@@ -204,6 +214,7 @@ export class PokeApiService {
       },
       {
         operation: 'PokéAPI request',
+        deadlineMs: remainingCallMs(ctx),
         baseDelayMs: 500,
         context: ctx,
         signal: ctx.signal,
@@ -230,7 +241,13 @@ export class PokeApiService {
 
   /** Fetches the complete filter vocabulary on demand. Returns undefined if PokéAPI cannot supply it. */
   async getFilterNames(
-    resource: 'generation' | 'type' | 'pokedex' | 'egg-group',
+    resource:
+      | 'generation'
+      | 'type'
+      | 'pokedex'
+      | 'egg-group'
+      | 'move-damage-class'
+      | 'version-group',
     ctx: Context,
   ): Promise<string[] | undefined> {
     // Recovery is supplementary. One deadline covers all pages and their response bodies.
@@ -295,6 +312,18 @@ export class PokeApiService {
 
   fetchType(identifier: string | number, ctx: Context): Promise<RawType> {
     return this.fetchByIdentifier<RawType>('type', identifier, ctx);
+  }
+
+  /** Read only the category's move references, including noncontiguous Shadow move IDs. */
+  async getMovesByCategory(
+    resource: 'type' | 'generation' | 'move-damage-class',
+    value: string,
+    ctx: Context,
+  ) {
+    const raw = await this.fetchByIdentifier<unknown>(resource, value, ctx);
+    const category = moveCategory.safeParse(raw);
+    if (!category.success) throw serviceUnavailable('PokéAPI returned an incomplete move catalog.');
+    return category.data.moves;
   }
 
   fetchMove(identifier: string | number, ctx: Context): Promise<RawMove> {
@@ -396,6 +425,7 @@ export class PokeApiService {
     gameVersion: string | undefined,
     ctx: Context,
     requestedVersionGroup?: string,
+    requestedSections: readonly DossierSection[] = DOSSIER_SECTIONS,
   ): Promise<PokemonDossier> {
     // Tier 1: fetch the pokemon entry first to resolve the canonical species name.
     // For variant forms (e.g. "pikachu-rock-star"), pokemon.species.name is the base
@@ -409,63 +439,34 @@ export class PokeApiService {
       upstreamGap(`species ${pokemon.species.name}`),
     );
 
-    // Tier 2: evolution chain + ability details in parallel
-    const [evolutionChain, ...abilityDetails] = await Promise.all([
-      this.fetchEvolutionChain(species.evolution_chain.url, ctx).catch(
-        upstreamGap(`the evolution chain of ${species.name}`),
-      ),
-      ...pokemon.abilities.map((a) =>
-        this.fetchAbility(a.ability.name, ctx).catch(upstreamGap(`ability ${a.ability.name}`)),
-      ),
+    const sections = new Set(requestedSections);
+    const [evolutionChain, abilities] = await Promise.all([
+      sections.has('evolution')
+        ? this.fetchEvolutionChain(species.evolution_chain.url, ctx).catch(
+            upstreamGap(`the evolution chain of ${species.name}`),
+          )
+        : undefined,
+      sections.has('abilities')
+        ? Promise.all(
+            pokemon.abilities.map(async (a) => {
+              const detail = await this.fetchAbility(a.ability.name, ctx).catch(
+                upstreamGap(`ability ${a.ability.name}`),
+              );
+              const en = detail.effect_entries.find((e) => e.language.name === 'en');
+              return {
+                name: a.ability.name,
+                isHidden: a.is_hidden,
+                slot: a.slot,
+                effectText: en?.effect ?? null,
+                shortEffectText: en?.short_effect ?? null,
+              };
+            }),
+          )
+        : undefined,
     ]);
-
-    // Resolve genus
-    const genusEntry = species.genera.find((g) => g.language.name === 'en');
-
-    // Resolve abilities with effect text
-    const abilities: PokemonAbilityRef[] = pokemon.abilities.map((a, i) => {
-      const detail = abilityDetails[i];
-      const en = detail?.effect_entries.find((e) => e.language.name === 'en');
-      return {
-        name: a.ability.name,
-        isHidden: a.is_hidden,
-        slot: a.slot,
-        effectText: en?.effect ?? null,
-        shortEffectText: en?.short_effect ?? null,
-      };
-    });
-
-    const toStat = (s: RawPokemon['stats'][number]): PokemonStat => ({
-      name: s.stat.name,
-      baseStat: s.base_stat,
-      effort: s.effort,
-    });
-
     const notices: string[] = [];
-    const englishEntries = species.flavor_text_entries.filter(
-      (entry) => entry.language.name === 'en',
-    );
-    // Game versions match by key, so "Let's Go, Pikachu!" selects lets-go-pikachu; blank asks for none.
-    const versionKey = (version: string) =>
-      this.normalizeIdentifier(version).replace(/[^a-z0-9]/g, '');
-    const requestedVersion = gameVersion?.trim() || undefined;
-    const requestedKey = requestedVersion && versionKey(requestedVersion);
-    const match = requestedKey
-      ? englishEntries.find((entry) => versionKey(entry.version.name) === requestedKey)
-      : undefined;
-    const flavorEntry = match ?? englishEntries.at(-1);
-    if (!flavorEntry) {
-      notices.push(
-        requestedVersion
-          ? `No English flavor text is available for ${requestedVersion} or any other version.`
-          : 'No English flavor text is available.',
-      );
-    } else if (requestedVersion && !match) {
-      notices.push(
-        `No English flavor text matches ${requestedVersion}. Showing the entry from ${flavorEntry.version.name}.`,
-      );
-    }
-    const shouldIncludeMoves = includesMoves || requestedVersionGroup !== undefined;
+    const selected = dossierSections(pokemon, species, sections, notices, gameVersion);
+    const shouldIncludeMoves = includesMoves || Boolean(requestedVersionGroup?.trim());
     const moves = shouldIncludeMoves
       ? await this.summarizeMoves(pokemon.moves, requestedVersionGroup, notices, ctx)
       : [];
@@ -474,65 +475,20 @@ export class PokeApiService {
       notices.push('Pass include_moves=true to include the full move summary.');
     }
 
-    // Varieties
-    const varieties = species.varieties.map((v) => ({
-      name: v.pokemon.name,
-      isDefault: v.is_default,
-    }));
-
     return {
       id: pokemon.id,
       speciesId: species.id,
-      pokedexNumbers: species.pokedex_numbers.map(({ pokedex, entry_number }) => ({
-        pokedex: pokedex.name,
-        entryNumber: entry_number,
-      })),
-      hatchCounter: species.hatch_counter ?? null,
-      baseHappiness: species.base_happiness ?? null,
-      isBaby: species.is_baby,
       name: pokemon.name,
       resolvedFromSpecies,
-      heightDm: pokemon.height,
-      weightHg: pokemon.weight,
       types: typeNamesBySlot(pokemon.types),
-      stats: pokemon.stats.map(toStat),
-      abilities,
-      pastTypes: pokemon.past_types.map((entry) => ({
-        throughGeneration: entry.generation.name,
-        types: typeNamesBySlot(entry.types),
-      })),
-      pastAbilities: pokemon.past_abilities.map((entry) => ({
-        throughGeneration: entry.generation.name,
-        abilities: entry.abilities.map((a) => ({
-          name: a.ability?.name ?? null,
-          isHidden: a.is_hidden,
-          slot: a.slot,
-        })),
-      })),
-      pastStats: pokemon.past_stats.map((entry) => ({
-        throughGeneration: entry.generation.name,
-        stats: entry.stats.map(toStat),
-      })),
-      sprites: {
-        frontDefault: pokemon.sprites.front_default,
-        frontShiny: pokemon.sprites.front_shiny,
-        officialArtwork: pokemon.sprites.other?.['official-artwork']?.front_default ?? null,
-      },
+      generation: species.generation.name,
+      sections: [...sections],
+      ...selected,
+      ...(evolutionChain && { evolutionChain: walkEvolutionChain(evolutionChain.chain) }),
+      ...(abilities && { abilities }),
       moves,
       moveCount,
       notices,
-      speciesFlavorText: flavorEntry ? foldFlavorText(flavorEntry.flavor_text) : null,
-      flavorTextVersion: flavorEntry?.version.name ?? null,
-      genus: genusEntry?.genus ?? null,
-      captureRate: species.capture_rate,
-      growthRate: species.growth_rate.name,
-      genderRate: species.gender_rate,
-      isLegendary: species.is_legendary,
-      isMythical: species.is_mythical,
-      evolutionChain: walkEvolutionChain(evolutionChain.chain),
-      varieties,
-      generation: species.generation.name,
-      eggGroups: species.egg_groups.map((e) => e.name),
     };
   }
 
@@ -642,14 +598,45 @@ export class PokeApiService {
     ctx: Context,
     versionGroup?: string,
   ): Promise<MoveDetails> {
-    const scope = versionGroup === undefined ? undefined : this.parseVersionGroup(versionGroup);
     const raw = await this.fetchMove(identifier, ctx);
-    const { rows, notices } = await this.readMachines(raw.name, 'item', raw.machines, scope, ctx);
+    const { rows, notices } = await this.readMachines(
+      raw.name,
+      'item',
+      raw.machines,
+      versionGroup,
+      ctx,
+    );
     return {
       id: raw.id,
       name: raw.name,
       type: raw.type.name,
       damageClass: raw.damage_class?.name ?? null,
+      generation: raw.generation?.name ?? null,
+      meta: raw.meta
+        ? {
+            category: raw.meta.category.name,
+            ailment: raw.meta.ailment.name,
+            ailmentChance: raw.meta.ailment_chance ?? null,
+            flinchChance: raw.meta.flinch_chance ?? null,
+            statChance: raw.meta.stat_chance ?? null,
+            critRate: raw.meta.crit_rate ?? null,
+            drain: raw.meta.drain ?? null,
+            healing: raw.meta.healing ?? null,
+            minHits: raw.meta.min_hits ?? null,
+            maxHits: raw.meta.max_hits ?? null,
+            minTurns: raw.meta.min_turns ?? null,
+            maxTurns: raw.meta.max_turns ?? null,
+          }
+        : null,
+      pastValues:
+        raw.past_values?.map((row) => ({
+          versionGroup: row.version_group.name,
+          power: row.power ?? null,
+          accuracy: row.accuracy ?? null,
+          pp: row.pp ?? null,
+          effectChance: row.effect_chance ?? null,
+          type: row.type?.name ?? null,
+        })) ?? null,
       // PokéAPI lists 0 for some moves with no base power or accuracy check; no move has either at 0.
       power: raw.power || null,
       accuracy: raw.accuracy || null,
@@ -695,9 +682,14 @@ export class PokeApiService {
     ctx: Context,
     versionGroup?: string,
   ): Promise<ItemDetails> {
-    const scope = versionGroup === undefined ? undefined : this.parseVersionGroup(versionGroup);
     const raw = await this.fetchItem(identifier, ctx);
-    const { rows, notices } = await this.readMachines(raw.name, 'move', raw.machines, scope, ctx);
+    const { rows, notices } = await this.readMachines(
+      raw.name,
+      'move',
+      raw.machines,
+      versionGroup,
+      ctx,
+    );
     return {
       id: raw.id,
       name: raw.name,
@@ -712,7 +704,13 @@ export class PokeApiService {
       flingPower: raw.fling_power ?? null,
       ...effectTextOf(raw.effect_entries, raw.flavor_text_entries),
       attributes: raw.attributes.map((a) => a.name),
+      flingEffect: raw.fling_effect?.name ?? null,
       heldByPokemon: (raw.held_by_pokemon ?? []).map((h) => h.pokemon.name),
+      heldBy:
+        raw.held_by_pokemon?.map((h) => ({
+          pokemon: h.pokemon.name,
+          versions: wildVersions(h.version_details),
+        })) ?? null,
       spriteUrl: raw.sprites.default,
       machines: rows.map(({ versionGroup, name }) => ({ versionGroup, move: name })),
       notices,
@@ -720,21 +718,23 @@ export class PokeApiService {
   }
 
   /**
-   * Machine rows of an item or move, limited to `scope` when one is given. A scope no row names
-   * costs one existence read: an unknown group throws UnknownVersionGroupError, a known one
-   * returns no rows and a notice.
+   * Limit machine reads to the resolved group. A known group without rows gets a notice.
    */
   private async readMachines(
     owner: string,
     report: 'item' | 'move',
     refs: RawMachineRef[],
-    scope: string | undefined,
+    requested: string | undefined,
     ctx: Context,
   ): Promise<{ notices: string[]; rows: MachineRow[] }> {
+    const scope = await this.resolveVersionGroup(
+      requested,
+      (name) => refs.some((ref) => ref.version_group.name === name),
+      ctx,
+    );
     const selected =
       scope === undefined ? refs : refs.filter((ref) => ref.version_group.name === scope);
     if (scope !== undefined && selected.length === 0) {
-      await this.requireVersionGroup(scope, ctx);
       const absent =
         report === 'move'
           ? `PokéAPI lists no move taught by ${owner} in ${scope}.`
@@ -871,35 +871,38 @@ export class PokeApiService {
     return orders;
   }
 
-  /**
-   * Canonical version-group name for a caller's `version_group`. A name no PokéAPI version group
-   * can carry (noncanonical, overlong, or a bare ID) throws UnknownVersionGroupError unrequested.
-   */
-  private parseVersionGroup(requested: string): string {
-    const scope = this.normalizeIdentifier(requested);
+  /** The record proves an exact match. Only the full catalog can prove a title key is unique. */
+  private async resolveVersionGroup(
+    requested: string | undefined,
+    represented: (name: string) => boolean,
+    ctx: Context,
+  ): Promise<string | undefined> {
+    if (!requested?.trim()) return undefined;
+    const scope = normalizeIdentifier(requested);
     if (
       scope.length > MAX_IDENTIFIER_LENGTH ||
-      !CANONICAL_IDENTIFIER.test(scope) ||
-      /^\d+$/.test(scope)
+      !/^[a-z0-9!-]+$/.test(scope) ||
+      !/[a-z]/.test(scope)
     ) {
-      throw new UnknownVersionGroupError();
+      throw new UnknownVersionGroupError(await this.getFilterNames('version-group', ctx));
     }
-    return scope;
-  }
-
-  /**
-   * Throws UnknownVersionGroupError unless PokéAPI lists `scope`. Callers read it only when no
-   * record row names the group, so a represented group costs no request.
-   */
-  private async requireVersionGroup(scope: string, ctx: Context): Promise<void> {
-    try {
-      await this.readVersionGroup(scope, ctx, ctx.signal);
-    } catch (err) {
-      if (err instanceof McpError && err.code === JsonRpcErrorCode.NotFound) {
-        throw new UnknownVersionGroupError();
+    if (CANONICAL_IDENTIFIER.test(scope)) {
+      if (represented(scope)) return scope;
+      try {
+        await this.readVersionGroup(scope, ctx, ctx.signal);
+        return scope;
+      } catch (err) {
+        if (!(err instanceof McpError && err.code === JsonRpcErrorCode.NotFound)) throw err;
       }
-      throw err;
     }
+    const names = await this.getFilterNames('version-group', ctx);
+    if (!names)
+      throw serviceUnavailable('PokéAPI could not list version groups to resolve the title.');
+    if (names.includes(scope)) return scope;
+    const key = versionKey(scope);
+    const matches = names.filter((name) => versionKey(name) === key);
+    if (matches.length === 1) return matches[0];
+    throw new UnknownVersionGroupError(names);
   }
 
   private async summarizeMoves(
@@ -908,10 +911,14 @@ export class PokeApiService {
     notices: string[],
     ctx: Context,
   ): Promise<PokemonMoveSummary[]> {
-    const scope =
-      requestedVersionGroup === undefined
-        ? undefined
-        : this.parseVersionGroup(requestedVersionGroup);
+    const scope = await this.resolveVersionGroup(
+      requestedVersionGroup,
+      (name) =>
+        moves.some((move) =>
+          move.version_group_details.some((detail) => detail.version_group.name === name),
+        ),
+      ctx,
+    );
 
     const byMove = new Map<string, MoveMethods>();
     for (const { move, version_group_details } of moves) {
@@ -932,7 +939,6 @@ export class PokeApiService {
     }
 
     if (scope !== undefined && byMove.size === 0) {
-      await this.requireVersionGroup(scope, ctx);
       notices.push(`No learnable moves are listed for ${scope}.`);
     }
 

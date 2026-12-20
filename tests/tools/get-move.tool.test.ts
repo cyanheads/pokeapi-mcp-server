@@ -4,6 +4,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { z } from '@cyanheads/mcp-ts-core';
 import { McpError } from '@cyanheads/mcp-ts-core/errors';
 import {
   createInMemoryStorage,
@@ -16,9 +17,16 @@ import { initPokeApiService } from '@/services/pokeapi/pokeapi-service.js';
 import { handlerHttp } from '../fixtures/handler-fixtures.js';
 
 /** Moves without English effect prose, and the machine records Hard Press references, captured 2026-11-25. */
-const captures = JSON.parse(
-  readFileSync(new URL('../fixtures/effect-text-captures.json', import.meta.url), 'utf8'),
-) as Record<'moves' | 'machines', Record<string, unknown>>;
+const captures = z
+  .object({
+    moves: z.record(z.string(), z.record(z.string(), z.unknown())),
+    machines: z.record(z.string(), z.unknown()),
+  })
+  .parse(
+    JSON.parse(
+      readFileSync(new URL('../fixtures/effect-text-captures.json', import.meta.url), 'utf8'),
+    ),
+  );
 const capturedMoves = Object.fromEntries([
   ...Object.entries(captures.moves).map(([name, record]) => [`move/${name}`, record]),
   ...Object.entries(captures.machines).map(([id, record]) => [`machine/${id}`, record]),
@@ -86,9 +94,24 @@ describe('getMove', () => {
     await expect(getMove.handler(input, ctx)).rejects.toThrow(McpError);
   }, 15000);
 
+  it('includes recovery for an unknown move on both surfaces', async () => {
+    const result = await runToolContract(getMove, { identifier: 'fake-move-xyz-9999' });
+    const hint = getMove.errors![0]!.recovery;
+    expect(hint).toContain('pokeapi_find_moves');
+    expect(result.structuredContent).toMatchObject({
+      error: { data: { reason: 'not_found', recovery: { hint } } },
+    });
+    expect(result.content).toContainEqual(
+      expect.objectContaining({ type: 'text', text: expect.stringContaining(hint) }),
+    );
+  });
+
   it('formats output with key fields', () => {
     const result = getMove.output.parse({
       id: 53,
+      generation: 'generation-i',
+      meta: null,
+      pastValues: [],
       name: 'flamethrower',
       type: 'fire',
       damageClass: 'special',
@@ -122,6 +145,9 @@ describe('getMove', () => {
   it('formats output for status move with null power (sparse upstream fields)', () => {
     const result = getMove.output.parse({
       id: 86,
+      generation: null,
+      meta: null,
+      pastValues: null,
       name: 'thunder-wave',
       type: 'electric',
       damageClass: 'status',
@@ -334,4 +360,197 @@ describe('getMove effect text and unset values', () => {
     expect(effectText.description).toContain('effectTextVersionGroup');
     for (const field of [accuracy, power]) expect(field.description).toContain('placeholder');
   });
+
+  it('distinguishes absent history and metadata from empty lists', async () => {
+    const result = await runToolContract(getMove, { identifier: 'make-it-rain' });
+    expect(result.structuredContent).toMatchObject({
+      generation: null,
+      meta: null,
+      pastValues: null,
+      statChanges: [{ stat: 'special-attack', change: -1 }],
+    });
+    expect(textOf(result)).toContain('History unavailable');
+    expect(textOf(result)).toContain('Battle metadata unavailable');
+  });
+
+  it('keeps unavailable metadata fields distinct from raw zero', async () => {
+    http.restore();
+    http = handlerHttp({
+      'move/sparse': {
+        ...captures.moves['make-it-rain'],
+        name: 'sparse',
+        meta: { category: { name: 'damage' }, ailment: { name: 'none' }, min_turns: 2 },
+      },
+    });
+    http.install();
+    const result = await runToolContract(getMove, { identifier: 'sparse' });
+    expect(result.structuredContent).toMatchObject({
+      meta: {
+        category: 'damage',
+        ailment: 'none',
+        minTurns: 2,
+        maxTurns: null,
+        minHits: null,
+        maxHits: null,
+        drain: null,
+        healing: null,
+        critRate: null,
+        statChance: null,
+        flinchChance: null,
+        ailmentChance: null,
+      },
+    });
+    for (const fragment of [
+      'ailment —, flinch —, stat —',
+      'Critical stage: —',
+      'Drain: —',
+      'Healing: —',
+      'Hits (min/max): —/—',
+      'Turns (min/max): 2/—',
+    ])
+      expect(textOf(result)).toContain(fragment);
+  });
+
+  it('keeps sparse boundaries in order, independent of machine selection', async () => {
+    http.restore();
+    const row = { power: null, accuracy: null, pp: null, effect_chance: null, type: null };
+    http = handlerHttp({
+      'machine/2047': {
+        id: 2047,
+        move: { name: 'example' },
+        item: { name: 'tm149' },
+        version_group: { name: 'scarlet-violet' },
+      },
+      'move/example': {
+        ...captures.moves['make-it-rain'],
+        name: 'example',
+        generation: { name: 'generation-ix' },
+        machines: [
+          {
+            machine: { url: 'https://pokeapi.co/api/v2/machine/2047/' },
+            version_group: { name: 'scarlet-violet' },
+          },
+        ],
+        past_values: [
+          { ...row, version_group: { name: 'black-white' }, power: 35, accuracy: 95 },
+          { ...row, version_group: { name: 'sun-moon' }, power: 50 },
+          {
+            ...row,
+            version_group: { name: 'x-y' },
+            power: 0,
+            effect_chance: 0,
+            pp: 10,
+            type: { name: 'unknown' },
+          },
+          { ...row, version_group: { name: 'sword-shield' } },
+        ],
+      },
+    });
+    http.install();
+    const result = await runToolContract(getMove, {
+      identifier: 'example',
+      version_group: 'scarlet-violet',
+    });
+    expect(result.structuredContent).toMatchObject({
+      generation: 'generation-ix',
+      machines: [{ item: 'tm149' }],
+      pastValues: [
+        {
+          versionGroup: 'black-white',
+          power: 35,
+          accuracy: 95,
+          pp: null,
+          effectChance: null,
+          type: null,
+        },
+        { versionGroup: 'sun-moon', power: 50, accuracy: null },
+        { versionGroup: 'x-y', power: 0, effectChance: 0, pp: 10, type: 'unknown' },
+        {
+          versionGroup: 'sword-shield',
+          power: null,
+          accuracy: null,
+          pp: null,
+          effectChance: null,
+          type: null,
+        },
+      ],
+    });
+    for (const fragment of [
+      'generation-ix',
+      'before',
+      '| black-white | 35 | 95 | — | — | — |',
+      '| sun-moon | 50 | — |',
+      '| x-y | 0 | — | 10 | 0 | unknown |',
+      '| sword-shield | — | — | — | — | — |',
+    ])
+      expect(textOf(result)).toContain(fragment);
+    expect(paths()).toEqual(['/api/v2/move/example', '/api/v2/machine/2047']);
+  });
+
+  it.each([
+    ['paralysis', 0, 0, -25, 50],
+    ['paralysis', 10, 0, 50, 0],
+    ['none', 0, 30, 0, 0],
+  ] as const)(
+    'preserves raw %s chance %i and flinch %i',
+    async (ailment, ailmentChance, flinchChance, drain, healing) => {
+      http.restore();
+      http = handlerHttp({
+        'move/example': {
+          ...captures.moves['make-it-rain'],
+          name: 'example',
+          past_values: [],
+          meta: {
+            category: { name: 'damage' },
+            ailment: { name: ailment },
+            ailment_chance: ailmentChance,
+            flinch_chance: flinchChance,
+            stat_chance: 100,
+            crit_rate: 1,
+            drain,
+            healing,
+            min_hits: 2,
+            max_hits: 5,
+            min_turns: null,
+            max_turns: 4,
+          },
+        },
+      });
+      http.install();
+      const result = await runToolContract(getMove, { identifier: 'example' });
+      expect(result.structuredContent).toMatchObject({
+        pastValues: [],
+        meta: {
+          category: 'damage',
+          ailment,
+          ailmentChance,
+          flinchChance,
+          drain,
+          healing,
+          critRate: 1,
+          statChance: 100,
+          minHits: 2,
+          maxHits: 5,
+          minTurns: null,
+          maxTurns: 4,
+        },
+      });
+      for (const fragment of [
+        'No past values listed',
+        'Category: damage',
+        `Ailment: ${ailment}`,
+        `ailment ${ailmentChance}`,
+        `flinch ${flinchChance}`,
+        'stat 100',
+        'Critical stage: 1',
+        `Drain: ${drain}%`,
+        `Healing: ${healing}%`,
+        'Hits (min/max): 2/5',
+        'Turns (min/max): —/4',
+        'success',
+      ])
+        expect(textOf(result)).toContain(fragment);
+      expect(paths()).toEqual(['/api/v2/move/example']);
+    },
+  );
 });

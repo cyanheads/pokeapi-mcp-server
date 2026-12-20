@@ -5,12 +5,13 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
+import { withCallDeadline } from '@/services/pokeapi/call-deadline.js';
 import { getPokeApiService, UnknownVersionGroupError } from '@/services/pokeapi/pokeapi-service.js';
 
 export const getMove = tool('pokeapi_get_move', {
   title: 'Get Move',
   description:
-    'Get move details by name or numeric ID — type, damage class, power, accuracy, PP, priority, target, stat changes, status-effect chance, English effect text (the latest in-game description when PokéAPI has no effect text), and the TM, TR, or HM that teaches it in each version group. Set include_learners=true to include the list of Pokémon that can learn the move. Move names are available from pokeapi_get_pokemon when include_moves=true.',
+    'Get a move by name or ID from pokeapi_find_moves or pokeapi_get_pokemon with include_moves=true. Returns current stats, generation of introduction, battle metadata, sparse past values, stat changes, English effects (latest in-game description if prose is missing) and TM, TR or HM by version group. Use include_learners=true to list Pokémon that can learn it. Only machine rows are filtered by version_group.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     identifier: z
@@ -28,12 +29,65 @@ export const getMove = tool('pokeapi_get_move', {
       .string()
       .optional()
       .describe(
-        'PokéAPI version-group name (e.g. "scarlet-violet"). Limits machine rows to this group.',
+        'Version-group name or title (e.g. "scarlet-violet" or "Legends: Z-A"). Limits machine rows to this group. Blank means omitted.',
       ),
   }),
   output: z.object({
     id: z.number().describe('Move ID.'),
     name: z.string().describe('Move name in hyphenated lowercase.'),
+    generation: z
+      .string()
+      .nullable()
+      .describe('Generation that introduced the move. Null if unavailable.'),
+    meta: z
+      .object({
+        category: z
+          .string()
+          .describe('Move effect category. A clue to stat recipients alongside target.'),
+        ailment: z.string().describe('Ailment name, including the literal "none".'),
+        ailmentChance: z
+          .number()
+          .nullable()
+          .describe('Raw ailment chance (%). Zero can accompany a primary effect.'),
+        flinchChance: z.number().nullable().describe('Raw flinch chance (%).'),
+        statChance: z.number().nullable().describe('Raw stat change chance (%).'),
+        critRate: z.number().nullable().describe('Critical hit stage increase.'),
+        drain: z
+          .number()
+          .nullable()
+          .describe('HP regained as a percentage of damage dealt. Negative for recoil.'),
+        healing: z.number().nullable().describe('HP restored as a percentage of maximum HP.'),
+        minHits: z.number().nullable().describe('Minimum number of hits.'),
+        maxHits: z.number().nullable().describe('Maximum number of hits.'),
+        minTurns: z.number().nullable().describe('Minimum duration in turns.'),
+        maxTurns: z.number().nullable().describe('Maximum duration in turns.'),
+      })
+      .nullable()
+      .describe(
+        'Battle metadata. Raw chance fields do not measure move success. Null indicates unavailable data.',
+      ),
+    pastValues: z
+      .array(
+        z
+          .object({
+            versionGroup: z.string().describe('Version group where the change took effect.'),
+            power: z.number().nullable().describe('Previous raw base power.'),
+            accuracy: z.number().nullable().describe('Previous raw accuracy (%).'),
+            pp: z.number().nullable().describe('Previous base PP.'),
+            effectChance: z.number().nullable().describe('Previous effect chance (%).'),
+            type: z
+              .string()
+              .nullable()
+              .describe('Previous type name, including the literal "unknown".'),
+          })
+          .describe(
+            'Values recorded before this version group. Null means no prior value supplied for that field.',
+          ),
+      )
+      .nullable()
+      .describe(
+        'Sparse changes in PokéAPI order, independent of version_group. Empty if none listed, null when history is unavailable.',
+      ),
     type: z.string().describe('Elemental type (e.g. "fire").'),
     damageClass: z
       .string()
@@ -88,7 +142,7 @@ export const getMove = tool('pokeapi_get_move', {
           .describe('Stat stage change entry — affected stat and magnitude.'),
       )
       .describe(
-        'Stat stage changes PokéAPI lists for this move. PokéAPI does not record whether they apply to the user or the target, or under what condition; see effectText for both.',
+        'Stat stage changes. Category and target alone cannot establish whether changes affect the user or the target. See effectText for recipients and conditions.',
       ),
     learnedByPokemon: z
       .array(z.string())
@@ -123,45 +177,46 @@ export const getMove = tool('pokeapi_get_move', {
       reason: 'not_found',
       code: JsonRpcErrorCode.NotFound,
       when: 'The identifier resolves to no move in PokéAPI.',
-      recovery: 'Check the move name in PokéAPI (e.g. "close-combat") or use the numeric ID.',
+      recovery: 'Use a name or numeric ID from pokeapi_find_moves.',
     },
     {
       reason: 'invalid_version_group',
       code: JsonRpcErrorCode.InvalidParams,
       when: 'The supplied version_group is not a known PokéAPI version-group name.',
-      recovery:
-        'Use a version-group name such as scarlet-violet or sword-shield, or omit version_group.',
+      recovery: 'Use a listed group name or a unique group title, or omit version_group.',
     },
   ],
 
-  async handler(input, ctx) {
-    ctx.log.info('Getting move details', { identifier: input.identifier });
-    const svc = getPokeApiService();
-    try {
-      const move = await svc.getMoveDetails(input.identifier, ctx, input.version_group);
-      return {
-        ...move,
-        learnedByPokemon: input.include_learners ? move.learnedByPokemon : [],
-        learnersIncluded: input.include_learners,
-      };
-    } catch (err) {
-      if (err instanceof UnknownVersionGroupError) {
-        throw ctx.fail('invalid_version_group', 'Use a known PokéAPI version-group name.');
+  handler: (input, context) =>
+    withCallDeadline(context, async (ctx) => {
+      ctx.log.info('Getting move details', { identifier: input.identifier });
+      const svc = getPokeApiService();
+      try {
+        const move = await svc.getMoveDetails(input.identifier, ctx, input.version_group);
+        return {
+          ...move,
+          learnedByPokemon: input.include_learners ? move.learnedByPokemon : [],
+          learnersIncluded: input.include_learners,
+        };
+      } catch (err) {
+        if (err instanceof UnknownVersionGroupError) {
+          throw ctx.fail('invalid_version_group', err.guidance);
+        }
+        if (err instanceof McpError && err.code === JsonRpcErrorCode.NotFound) {
+          throw ctx.fail(
+            'not_found',
+            `Move "${input.identifier}" not found — check spelling or use a numeric ID.`,
+          );
+        }
+        throw err;
       }
-      if (err instanceof McpError && err.code === JsonRpcErrorCode.NotFound) {
-        throw ctx.fail(
-          'not_found',
-          `Move "${input.identifier}" not found — check spelling or use a numeric ID.`,
-        );
-      }
-      throw err;
-    }
-  },
+    }),
 
   format: (result) => {
     const lines: string[] = [];
 
     lines.push(`# ${result.name} (Move #${result.id})`);
+    lines.push(`**Introduced:** ${result.generation ?? 'Unavailable'}`);
     lines.push(
       `**Type:** ${result.type} | **Class:** ${result.damageClass ?? 'N/A'} | **Target:** ${result.target}`,
     );
@@ -194,8 +249,34 @@ export const getMove = tool('pokeapi_get_move', {
       lines.push(`\n**Summary:** ${result.shortEffectText}`);
     }
 
+    lines.push('\n## Battle metadata');
+    const meta = result.meta;
+    if (meta) {
+      const percent = (value: number | null) => (value === null ? '—' : `${value}%`);
+      lines.push(
+        `Category: ${meta.category} | Ailment: ${meta.ailment}`,
+        `Raw chances (%): ailment ${meta.ailmentChance ?? '—'}, flinch ${meta.flinchChance ?? '—'}, stat ${meta.statChance ?? '—'}. These do not measure move success. Zero can accompany a primary effect.`,
+        `Critical stage: ${meta.critRate ?? '—'} | Drain: ${percent(meta.drain)} of damage (negative for recoil) | Healing: ${percent(meta.healing)} of maximum HP`,
+        `Hits (min/max): ${meta.minHits ?? '—'}/${meta.maxHits ?? '—'} | Turns (min/max): ${meta.minTurns ?? '—'}/${meta.maxTurns ?? '—'}`,
+      );
+    } else lines.push('Battle metadata unavailable.');
+
+    lines.push('\n## Past values');
+    if (result.pastValues?.length) {
+      lines.push(
+        'Values before each version group. A dash means no prior value supplied.',
+        '| Version group | Power | Accuracy (%) | PP | Effect chance (%) | Type |',
+        '| --- | --- | --- | --- | --- | --- |',
+      );
+      for (const row of result.pastValues)
+        lines.push(
+          `| ${row.versionGroup} | ${row.power ?? '—'} | ${row.accuracy ?? '—'} | ${row.pp ?? '—'} | ${row.effectChance ?? '—'} | ${row.type ?? '—'} |`,
+        );
+    } else lines.push(result.pastValues ? 'No past values listed.' : 'History unavailable.');
+
     lines.push('\n## Stat Changes');
     if (result.statChanges.length > 0) {
+      lines.push('Category and target are clues. Check effectText for recipients and conditions.');
       for (const sc of result.statChanges) {
         const sign = sc.change > 0 ? '+' : '';
         lines.push(`**${sc.stat}:** ${sign}${sc.change}`);

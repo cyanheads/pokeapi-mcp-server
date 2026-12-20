@@ -13,11 +13,8 @@ import {
 } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getMove } from '@/mcp-server/tools/definitions/get-move.tool.js';
-import {
-  getPokeApiService,
-  initPokeApiService,
-  MAX_IDENTIFIER_LENGTH,
-} from '@/services/pokeapi/pokeapi-service.js';
+import { MAX_IDENTIFIER_LENGTH } from '@/services/pokeapi/identifiers.js';
+import { getPokeApiService, initPokeApiService } from '@/services/pokeapi/pokeapi-service.js';
 import { handlerHttp } from '../fixtures/handler-fixtures.js';
 import { capacityError } from '../fixtures/storage-failures.js';
 
@@ -61,6 +58,9 @@ describe('normalizeIdentifier', () => {
   it.each([
     [' Mr  Mime ', 'mr-mime'],
     ['FIRE', 'fire'],
+    ['normalium-z--held', 'normalium-z--held'],
+    ['breakneck-blitz--physical', 'breakneck-blitz--physical'],
+    ['Porygon2', 'porygon2'],
     ['Generation\tI', 'generation-i'],
     ['Poké Ball', 'poke-ball'],
     ["Farfetch'd", 'farfetchd'],
@@ -71,7 +71,18 @@ describe('normalizeIdentifier', () => {
     ['Nidoran♂', 'nidoran-m'],
     ['Flabe\u0301be\u0301', 'flabebe'],
     ["King's Shield", 'kings-shield'],
-    ['0010100', '0010100'],
+    ['0010100', '10100'],
+    [' #0025 ', '25'],
+    ['025', '25'],
+    ['#25', '25'],
+    ['10,000,000 Volt Thunderbolt', '10-000-000-volt-thunderbolt'],
+    ['U–turn', 'u-turn'],
+    ['Freeze‑Dry', 'freeze-dry'],
+    ['Porygon‐Z', 'porygon-z'],
+    ['Ho—Oh', 'ho-oh'],
+    ['double_team', 'double-team'],
+    ['Sirfetch‘d', 'sirfetchd'],
+    ['Farfetch`d', 'farfetchd'],
     [25, '25'],
     ['', ''],
     ['   ', ''],
@@ -115,7 +126,7 @@ describe('normalizeIdentifier', () => {
       for (const input of [
         '('.repeat(size),
         '((a'.repeat(size / 3),
-        'a'.repeat(size) + '\n',
+        `${'a'.repeat(size)}\n`,
         'a\n'.repeat(size / 2),
         'e\u0301'.repeat(size / 2),
       ]) {
@@ -160,6 +171,10 @@ describe('upstream path and cache key', () => {
           ' .. ',
           'a'.repeat(MAX_IDENTIFIER_LENGTH + 1),
           'é'.repeat(MAX_IDENTIFIER_LENGTH + 1),
+          '1,000',
+          '1_000',
+          '+1',
+          `${'0'.repeat(MAX_IDENTIFIER_LENGTH)}1`,
           'pika\uD800chu',
         ]) {
           const failure = await svc[method](identifier, createMockContext()).catch((err) => err);

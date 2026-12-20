@@ -16,6 +16,9 @@ export interface NamedResource {
 // Raw PokéAPI response shapes
 // ---------------------------------------------------------------------------
 
+/** Wild encounter rate by game version. Omitted data differs from a recorded zero. */
+export type RawWildVersions = Array<{ rarity?: number | null; version: NamedResource }> | null;
+
 export interface RawPokemon {
   abilities: Array<{
     is_hidden: boolean;
@@ -28,11 +31,8 @@ export interface RawPokemon {
   height: number;
   held_items?: Array<{
     item: NamedResource;
-    version_details: Array<{
-      rarity: number;
-      version: NamedResource;
-    }>;
-  }>;
+    version_details?: RawWildVersions;
+  }> | null;
   id: number;
   is_default: boolean;
   moves: Array<{
@@ -262,7 +262,7 @@ export interface RawMove {
     language: NamedResource;
     version_group: NamedResource;
   }>;
-  generation: NamedResource;
+  generation?: NamedResource;
   id: number;
   learned_by_pokemon: NamedResource[];
   machines: RawMachineRef[];
@@ -275,14 +275,21 @@ export interface RawMove {
     max_turns?: number | null;
     drain?: number | null;
     healing?: number | null;
-    crit_rate: number;
-    ailment_chance: number;
-    flinch_chance: number;
-    stat_chance: number;
+    crit_rate?: number | null;
+    ailment_chance?: number | null;
+    flinch_chance?: number | null;
+    stat_chance?: number | null;
   } | null;
   name: string;
   names: Array<{ name: string; language: NamedResource }>;
-  past_values: unknown[];
+  past_values?: Array<{
+    version_group: NamedResource;
+    power: number | null;
+    accuracy: number | null;
+    pp: number | null;
+    effect_chance: number | null;
+    type: NamedResource | null;
+  }>;
   power?: number | null;
   pp?: number | null;
   priority: number;
@@ -316,10 +323,10 @@ export interface RawItem {
     game_index: number;
     generation: NamedResource;
   }>;
-  held_by_pokemon: Array<{
+  held_by_pokemon?: Array<{
     pokemon: NamedResource;
-    version_details: Array<{ rarity: number; version: NamedResource }>;
-  }>;
+    version_details?: RawWildVersions;
+  }> | null;
   id: number;
   machines: RawMachineRef[];
   name: string;
@@ -466,51 +473,70 @@ export interface EvolutionDetail {
   versionGroup: string | null;
 }
 
+/** Selectable dossier groups. Moves are independent of these groups. */
+export const DOSSIER_SECTIONS = [
+  'stats',
+  'breeding',
+  'dex',
+  'history',
+  'abilities',
+  'evolution',
+  'sprites',
+  'varieties',
+  'heldItems',
+] as const;
+export type DossierSection = (typeof DOSSIER_SECTIONS)[number];
+
+/** Null indicates missing version details, distinct from a recorded empty array. */
+export type WildVersions = Array<{ version: string; rarity: number | null }> | null;
+
 export interface PokemonDossier {
-  abilities: PokemonAbilityRef[];
-  baseHappiness: number | null;
-  captureRate: number;
-  eggGroups: string[];
-  evolutionChain: EvolutionStep | null;
-  flavorTextVersion: string | null;
-  genderRate: number;
+  abilities?: PokemonAbilityRef[];
+  baseHappiness?: number | null;
+  captureRate?: number;
+  eggGroups?: string[];
+  evolutionChain?: EvolutionStep | null;
+  flavorTextVersion?: string | null;
+  genderRate?: number;
   generation: string;
-  genus: string | null;
-  growthRate: string;
-  hatchCounter: number | null;
-  heightDm: number;
+  genus?: string | null;
+  growthRate?: string;
+  hatchCounter?: number | null;
+  heightDm?: number;
+  heldItems?: Array<{ item: string; versions: WildVersions }> | null;
   /** Pokémon-record ID, including form IDs; not necessarily a National Pokédex number. */
   id: number;
-  isBaby: boolean;
-  isLegendary: boolean;
-  isMythical: boolean;
+  isBaby?: boolean;
+  isLegendary?: boolean;
+  isMythical?: boolean;
   moveCount: number;
   moves: PokemonMoveSummary[];
   name: string;
   notices: string[];
   /** Ability slots that differed, each through the last generation it applied to; null name = empty slot. */
-  pastAbilities: Array<{
+  pastAbilities?: Array<{
     abilities: Array<{ isHidden: boolean; name: string | null; slot: number }>;
     throughGeneration: string;
   }>;
   /** Base stats and effort yields that differed, each through the last generation it applied to. */
-  pastStats: Array<{ stats: PokemonStat[]; throughGeneration: string }>;
+  pastStats?: Array<{ stats: PokemonStat[]; throughGeneration: string }>;
   /** Complete earlier typings, each through the last generation it applied to. */
-  pastTypes: Array<{ throughGeneration: string; types: string[] }>;
-  pokedexNumbers: Array<{ pokedex: string; entryNumber: number }>;
+  pastTypes?: Array<{ throughGeneration: string; types: string[] }>;
+  pokedexNumbers?: Array<{ pokedex: string; entryNumber: number }>;
   /** Species name the identifier matched instead of a Pokémon record; null for a direct match. */
   resolvedFromSpecies: string | null;
-  speciesFlavorText: string | null;
+  sections: DossierSection[];
+  speciesFlavorText?: string | null;
   speciesId: number;
-  sprites: {
+  sprites?: {
     frontDefault: string | null;
     frontShiny: string | null;
     officialArtwork: string | null;
   };
-  stats: PokemonStat[];
+  stats?: PokemonStat[];
   types: string[];
-  varieties: Array<{ name: string; isDefault: boolean }>;
-  weightHg: number;
+  varieties?: Array<{ name: string; isDefault: boolean }>;
+  weightHg?: number;
 }
 
 /** Damage one attacking type deals, by multiplier. */
@@ -545,12 +571,35 @@ export interface MoveDetails {
   effectText: string | null;
   /** Version group of the flavor text standing in for effect prose; null for prose or no text. */
   effectTextVersionGroup: string | null;
+  generation: string | null;
   id: number;
   learnedByPokemon: string[];
   /** TM, TR, or HM item teaching the move in each version group, in upstream order. */
   machines: Array<{ versionGroup: string; item: string | null }>;
+  meta: {
+    category: string;
+    ailment: string;
+    ailmentChance: number | null;
+    flinchChance: number | null;
+    statChance: number | null;
+    critRate: number | null;
+    drain: number | null;
+    healing: number | null;
+    minHits: number | null;
+    maxHits: number | null;
+    minTurns: number | null;
+    maxTurns: number | null;
+  } | null;
   name: string;
   notices: string[];
+  pastValues: Array<{
+    versionGroup: string;
+    power: number | null;
+    accuracy: number | null;
+    pp: number | null;
+    effectChance: number | null;
+    type: string | null;
+  }> | null;
   power: number | null;
   pp: number | null;
   priority: number;
@@ -576,7 +625,9 @@ export interface ItemDetails {
   effectText: string | null;
   /** Version group of the flavor text standing in for effect prose; null for prose or no text. */
   effectTextVersionGroup: string | null;
+  flingEffect: string | null;
   flingPower: number | null;
+  heldBy: Array<{ pokemon: string; versions: WildVersions }> | null;
   heldByPokemon: string[];
   id: number;
   /** Move this TM, TR, or HM teaches in each version group, in upstream order. */

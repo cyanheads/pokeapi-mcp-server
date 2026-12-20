@@ -5,6 +5,7 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
+import { withCallDeadline } from '@/services/pokeapi/call-deadline.js';
 import { getPokeApiService } from '@/services/pokeapi/pokeapi-service.js';
 
 export const getAbility = tool('pokeapi_get_ability', {
@@ -51,21 +52,22 @@ export const getAbility = tool('pokeapi_get_ability', {
     },
   ],
 
-  async handler(input, ctx) {
-    ctx.log.info('Getting ability details', { identifier: input.identifier });
-    const svc = getPokeApiService();
-    try {
-      return await svc.getAbilityDetails(input.identifier, ctx);
-    } catch (err) {
-      if (err instanceof McpError && err.code === JsonRpcErrorCode.NotFound) {
-        throw ctx.fail(
-          'not_found',
-          `Ability "${input.identifier}" not found — check spelling or use a numeric ID.`,
-        );
+  handler: (input, context) =>
+    withCallDeadline(context, async (ctx) => {
+      ctx.log.info('Getting ability details', { identifier: input.identifier });
+      const svc = getPokeApiService();
+      try {
+        return await svc.getAbilityDetails(input.identifier, ctx);
+      } catch (err) {
+        if (err instanceof McpError && err.code === JsonRpcErrorCode.NotFound) {
+          throw ctx.fail(
+            'not_found',
+            `Ability "${input.identifier}" not found — check spelling or use a numeric ID.`,
+          );
+        }
+        throw err;
       }
-      throw err;
-    }
-  },
+    }),
 
   format: (result) => {
     const lines: string[] = [];

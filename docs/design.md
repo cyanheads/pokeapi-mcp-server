@@ -6,12 +6,13 @@
 
 | Name | Description | Key Inputs | Annotations | Error Contract |
 |:-----|:------------|:-----------|:------------|:--------------|
-| `pokeapi_get_pokemon` | Denormalized Pokémon dossier — stats, types, ability effects, earlier-generation typing, abilities, and stats (`pastTypes`, `pastAbilities`, `pastStats`), height/weight, evolution alternatives, move methods and levels, sprites, attributed flavor text, varieties, National/regional dex numbers, breeding data, capture/growth/gender rates, and legendary/mythical flags. | `identifier` (name or PokéAPI Pokémon-record ID; species names resolve to their default variety, reported in `resolvedFromSpecies`), `include_moves` bool (default false), `version_group` for a recorded learnset (implies move inclusion), `game_version` for English flavor text, as a version name or in-game title (fallback disclosed) | `readOnlyHint: true` | `not_found` (NotFound): identifier resolves to no PokéAPI entry; `invalid_version_group` (InvalidParams): unknown version-group name |
-| `pokeapi_get_move` | Move details by name or ID — type, damage class, power, accuracy, PP, priority, target, stat changes, status-effect chance, English effect text (the latest in-game text, named by `effectTextVersionGroup`, when PokéAPI has no effect description), the TM, TR, or HM that teaches it per version group (`machines`, with `notices`), and the Pokémon that can learn it (`learned_by_pokemon`). | `identifier` (name or ID), `include_learners` bool (default false), `version_group` to limit machine rows to one group | `readOnlyHint: true` | `not_found` (NotFound): identifier resolves to no move; `invalid_version_group` (InvalidParams): unknown version-group name |
+| `pokeapi_get_pokemon` | Full or selected Pokémon dossier — stats, types, ability effects, earlier-generation typing, abilities, and stats (`pastTypes`, `pastAbilities`, `pastStats`), wild held items by version, height/weight, evolution alternatives, move methods and levels, sprites, attributed flavor text, varieties, National/regional dex numbers, breeding data, capture/growth/gender rates, and legendary/mythical flags. | `identifier` (name or PokéAPI Pokémon-record ID; species names resolve to their default variety, reported in `resolvedFromSpecies`), `sections` (default all), `include_moves` bool (default false), `version_group` for a recorded learnset (implies move inclusion), `game_version` for English flavor text, as a version name or in-game title (fallback disclosed) | `readOnlyHint: true` | `not_found` (NotFound): identifier resolves to no PokéAPI entry; `invalid_version_group` (InvalidParams): unrecognized or ambiguous group name or title |
+| `pokeapi_get_move` | Move details by name or ID — type, damage class, introducing generation, battle metadata, previous values by version group, power, accuracy, PP, priority, target, stat changes, status-effect chance, English effect text (the latest in-game text, named by `effectTextVersionGroup`, when PokéAPI has no effect description), the TM, TR, or HM that teaches it per version group (`machines`, with `notices`), and the Pokémon that can learn it (`learnedByPokemon`). | `identifier` (name or ID), `include_learners` bool (default false), `version_group` to limit machine rows to one group | `readOnlyHint: true` | `not_found` (NotFound): identifier resolves to no move; `invalid_version_group` (InvalidParams): unrecognized or ambiguous group name or title |
 | `pokeapi_get_ability` | Ability details by name or ID — full English effect text, short effect text, and the Pokémon that have it (with hidden-ability flag and slot). | `identifier` (name or ID) | `readOnlyHint: true` | `not_found` (NotFound): identifier resolves to no ability |
 | `pokeapi_get_type_matchups` | Computed offensive (`offensiveByType`, plus `offensiveRelations` for one type) and defensive type effectiveness for one type, two types, or a Pokémon, with composed dual-type defenses, resolved record identity, species-fallback attribution, and an optional generation scope. | `type` (one type name, or two separated by whitespace, `/`, `,`, or `+`) or `pokemon` (name or PokéAPI Pokémon-record ID; species names resolve to their default variety) — exactly one required; `generation` (name, in-game name, or number) for relations and typings as of that generation | `readOnlyHint: true` | `not_found` (NotFound): type (naming the unknown part) or Pokémon identifier not recognized; `invalid_input` (ValidationError): neither or both inputs provided, or more than two types; `invalid_generation` (InvalidParams): unknown generation; `not_in_generation` (InvalidParams): a type or Pokémon form introduced after the generation |
-| `pokeapi_get_item` | Item details by name or ID — English effect text (the latest in-game text, named by `effectTextVersionGroup`, when PokéAPI has no effect description), category, cost, fling power, attributes, Pokémon that commonly hold it, and for a TM, TR, or HM the move it teaches per version group (`machines`, with `notices`). | `identifier` (name or ID), `version_group` to limit machine rows to one group | `readOnlyHint: true` | `not_found` (NotFound): identifier resolves to no item; `invalid_version_group` (InvalidParams): unknown version-group name |
-| `pokeapi_find_pokemon` | Filter Pokémon by generation, type, pokédex, or egg group. Returns names, PokéAPI IDs, pre-pagination count, applied filters, and empty/past-end guidance. Dex filters add regional entry numbers and order pages by them. Type-only searches return Pokémon records; species filters return species rows joined by default-record ID. | `generation`, `type`, `pokedex`, `egg_group` (at least one required; a call without one returns an empty result and a notice), `query` (strict name-token matching within a category, at most 100 characters), positive integer `limit`, nonnegative integer `offset` | `readOnlyHint: true`, `openWorldHint: false` | `invalid_filter` (ValidationError): names the unrecognized category and its accepted values when available; schema failures are InvalidParams |
+| `pokeapi_get_item` | Item details by name or ID — English effect text (the latest in-game text, named by `effectTextVersionGroup`, when PokéAPI has no effect description), category, cost, Fling power and effect, attributes, wild holders with version-specific rarity, and for a TM, TR, or HM the move it teaches per version group (`machines`, with `notices`). | `identifier` (name or ID), `version_group` to limit machine rows to one group | `readOnlyHint: true` | `not_found` (NotFound): identifier resolves to no item; `invalid_version_group` (InvalidParams): unrecognized or ambiguous group name or title |
+| `pokeapi_find_pokemon` | Filter Pokémon by generation, type, pokédex, or egg group. Returns names, PokéAPI IDs, pre-pagination count, applied filters, and empty/past-end guidance. Dex filters add regional entry numbers and order pages by them. Type-only searches return Pokémon records; species filters return species rows joined by default-record ID. | `generation`, `type`, `pokedex`, `egg_group` (at least one required; a call without one returns an empty result and a notice), `query` (folded name-token matching within a category, at most 100 characters), positive integer `limit`, nonnegative integer `offset` | `readOnlyHint: true`, `openWorldHint: false` | `invalid_filter` (ValidationError): unknown category value or nonblank query with no searchable tokens |
+| `pokeapi_find_moves` | Intersect move references by ID. Report names and IDs, count, applied filters and empty-page guidance. | `type`, `damage_class` and `generation` (at least one), optional `query`, `limit`, `offset` | `readOnlyHint: true`, `openWorldHint: false` | `invalid_filter` (ValidationError) for an unknown category value or nonblank query with no searchable tokens |
 | `pokeapi_get_nature` | Nature details by name or ID — stat boost and penalty (increased/decreased stat names), preferred and disliked berry flavor. Returns all 25 natures when called without an identifier. Critical for team-building: natures apply +10%/−10% to two stats. | `identifier` (name e.g. `"modest"` or ID 1–25; omit to list all) | `readOnlyHint: true`, `openWorldHint: false` | `not_found` (NotFound): identifier resolves to no nature |
 
 ### Resources
@@ -31,11 +32,11 @@
 
 ## Overview
 
-PokéAPI MCP Server wraps [PokéAPI v2](https://pokeapi.co/api/v2/) — a keyless, fully static, and deeply normalized REST API covering all mainline Pokémon game data through Generation IX. The API's strength is its completeness; its friction is its graph depth: a full picture of one Pokémon spans 3–5 resource types and 10–30 HTTP GETs when walked naively.
+`pokeapi-mcp-server` reads [PokéAPI v2](https://pokeapi.co/api/v2/) game data. A Pokémon dossier can span a variety, its species, an evolution chain and multiple ability records.
 
-This server's entire value proposition is consolidation. `pokeapi_get_pokemon` fans out across the resource graph in parallel and returns one denormalized object. `pokeapi_get_type_matchups` computes the dual-type effectiveness matrix from raw damage relations so agents don't have to. Every other tool similarly flattens a normalized sub-graph into a single useful answer.
+`pokeapi_get_pokemon` joins the requested sections. `pokeapi_get_type_matchups` combines the type relations of both defending types. The two search tools filter lists of references without fetching each matching record.
 
-**Audience:** Broad — anyone asking a game-data question, building a team, or running a quiz/trivia workflow. PokéAPI is the single most-tutorialed public API; its data is pristine and universally understood.
+The server supports game data research, team building and trivia. It does not simulate battles.
 
 ---
 
@@ -45,7 +46,7 @@ This server's entire value proposition is consolidation. `pokeapi_get_pokemon` f
 - Read-only — all tools are `readOnlyHint: true`; no writes to PokéAPI
 - Cache aggressively — PokéAPI data is static game data; the API's fair-use policy asks consumers to cache. TTL of several hours is appropriate for a hosted deployment
 - English text — `effect_entries` and `flavor_text_entries` exist in multiple languages; always filter `language.name === 'en'`. When no English entry exists, surface `null` rather than a foreign-language string
-- Identifier input — all single-item GET tools accept canonical names, display spellings, or numeric IDs as strings; the framework repairs integer IDs to strings. Normalize before fetching: lowercase, remove diacritics, apostrophes, periods, and colons, map `♀`/`♂` to `-f`/`-m`, trim, and hyphenate whitespace. Reject an empty result, a result outside `[a-z0-9-]`, or one over 100 characters before storage or record requests. Tool misses are `not_found`; search misses are `invalid_filter`. Canonical upstream failures other than 404 remain operational errors
+- `identifiers.ts` checks trimmed IDs before removing punctuation. Accept positive decimal digits with optional leading zeros and one leading `#`. Normalize display names by folding case, accents, apostrophes, periods, colons, `♀`/`♂`, whitespace, dash punctuation, commas and underscores. Preserve embedded digits and repeated hyphens. Reject empty, noncanonical or over-100-character identifiers before storage or a record request. Matchup type separators are parsed first. Query tokens use the same name fold with digits left intact.
 - Variants awareness — Pokémon with regional/cosmetic forms (Pikachu cap variants, Alolan forms, Gigantamax, Mega) are separate entries in PokéAPI; surface the variant list so callers can request a specific form
 - Moves are large — `/pokemon/{id}` includes multi-game history. Default `include_moves: false`; when requested, retain each move and method's distinct levels from the latest version group by PokéAPI `order`. `version_group` implies inclusion and selects that group's methods and levels. Every returned row identifies its group, while `moveCount` counts distinct moves across all groups
 - 404 responses from PokéAPI return an empty body — check HTTP status, not body parsing
@@ -62,15 +63,15 @@ Single service — one upstream, no auth variation. Init/accessor pattern. Expos
 
 Besides per-record keys (`pokeapi/{resource}/{identifier}`), the cache holds `pokeapi/evolution-chain/{id}`, `pokeapi/nature-catalog`, `pokeapi/generation-catalog`, and `pokeapi/machine/{id}`. Evolution chains and machine records are read by the ID in the upstream reference URL, from `POKEAPI_BASE_URL`, so a mirror or proxy set there serves them too.
 
-Machine records (`/machine/{id}`) are read best-effort for `pokeapi_get_move` and `pokeapi_get_item`: 8 at a time under one 3-second budget covering every request and response body of the call, each cached for the configured TTL. A record that fails or runs late is never cached; its row reports a null name and a notice, and only caller cancellation and programmer errors propagate. A 429 on a machine read pauses machine reads for every call for at least 5 seconds, or until its `Retry-After` passes when that is later (60 at most); paused rows report null with a rate-limit notice, and cached rows are still served.
+Machine records (`/machine/{id}`) are read best-effort for `pokeapi_get_move` and `pokeapi_get_item`: 8 at a time under one 3-second budget covering every request and response body for those records, each cached for the configured TTL. A record that fails or runs late is never cached; its row reports a null name and a notice, and the outer call deadline, caller cancellation and programmer errors still propagate. A 429 on a machine read pauses machine reads for every call for at least 5 seconds, or until its `Retry-After` passes when that is later (60 at most); paused rows report null with a rate-limit notice, and cached rows are still served.
 
 The lightweight `resolvePokemon` method serves dossiers and matchups. It stores a normalized species-name → default-record-name mapping only after the default record fetch succeeds, using the same tenant-scoped state and configured TTL as response caching. No failed lookup or operational error creates a mapping.
 
 Filter recovery reads only the failed category's complete name catalog, with offset pagination and one three-second deadline. If the catalog is unavailable or incomplete, `invalid_filter` still identifies the supplied filter and value and says the accepted names could not be retrieved. Successful searches make no catalog request; caller cancellation propagates.
 
-**Resilience:**
-- Retry: up to 3 retries after the initial attempt, 500ms base backoff
-- Timeout: 10s per request
+Every tool and resource wraps its handler in `withCallDeadline`. The 50-second budget includes chained and parallel reads, backoff and response bodies. Each retry ladder gets only the remaining time. A `Retry-After` longer than that returns the rate limit immediately. Expiry produces `Timeout` even during optional work. Caller cancellation keeps its own error.
+- Main record reads retry up to three times with a 500 ms base backoff.
+- Each attempt has its own configurable timeout (10 seconds by default).
 - Parse: check HTTP status before body parse; empty 404 body → `notFound()`
 - Rate limits: PokéAPI has no published hard rate limit; cache policy absorbs most repetition
 
@@ -94,7 +95,7 @@ All in `src/config/server-config.ts` via `parseEnvConfig`.
 2. `pokeapi_get_pokemon` — flagship; exercises the full fan-out pattern
 3. `pokeapi_get_type_matchups` — second priority; the computed answer to "what beats X?"
 4. `pokeapi_get_move`, `pokeapi_get_ability`, `pokeapi_get_item`, `pokeapi_get_nature` — single-resource tools, straightforward
-5. `pokeapi_find_pokemon` — list/filter tool; requires MCP-side filtering logic
+5. `pokeapi_find_pokemon` and `pokeapi_find_moves` filter category records locally.
 6. Resources (`pokeapi://pokemon/{id}`, `pokeapi://type/{typeName}`)
 
 Each tool is independently testable after its service methods are in place.
@@ -106,7 +107,7 @@ Each tool is independently testable after its service methods are in place.
 | Noun | PokéAPI Endpoint(s) | Operations |
 |:-----|:--------------------|:-----------|
 | Pokémon | `/pokemon/{id}` + `/pokemon-species/{id}` + `/evolution-chain/{id}` + `/ability/{id}` (×N) | get (denormalized), list (filtered) |
-| Move | `/move/{id}` + `/machine/{id}` (×N, one per machine row) | get |
+| Move | `/move/{id}` and selected `/machine/{id}` records for details. `/type/{id}`, `/generation/{id}` and `/move-damage-class/{id}` for discovery | get, list (filtered) |
 | Ability | `/ability/{id}` | get |
 | Type | `/type/{id}` | get (raw relations), compute matchups |
 | Item | `/item/{id}` + `/machine/{id}` (×N, for a TM, TR, or HM) | get |
@@ -119,9 +120,9 @@ Each tool is independently testable after its service methods are in place.
 
 ## Workflow Analysis
 
-### `pokeapi_get_pokemon` (3 + N base calls, or 4 + N for a species name)
+### `pokeapi_get_pokemon`
 
-Fetch the Pokémon record first, then resolve its species using `pokemon.species.name`. This preserves form lookup: a form record such as `charizard-mega-x` (10034) points to species `charizard` (6). Evolution-chain and ability fetches then run in parallel.
+Fetch the Pokémon record first, then resolve its species using `pokemon.species.name`. This preserves form lookup: a form record such as `charizard-mega-x` (10034) points to species `charizard` (6). Evolution-chain and ability fetches run in parallel only for selected sections. `sections: []` needs neither. Omission selects `stats`, `breeding`, `dex`, `history`, `abilities`, `evolution`, `sprites`, `varieties` and `heldItems`. Repeated selections appear once. Identity, types, generation, section names, notices and move fields are independent of that selection. Only `dex` applies `game_version`.
 
 A cold name with no Pokémon record of its own that names a species (`deoxys`) costs one extra call: `GET /pokemon/{identifier}` returns 404, `GET /pokemon-species/{identifier}` supplies the default variety, and that variety (`deoxys-normal`) is fetched as the Pokémon record. Call 2 reuses the cached species response. Warm resolutions skip the initial 404; when the mapping and all dependent responses remain valid, the dossier makes zero requests.
 
@@ -129,16 +130,23 @@ A cold name with no Pokémon record of its own that names a species (`deoxys`) c
 |:--|:-----|:--------|:-----|:----------|
 | 1 | `GET /pokemon/{identifier}` | Base stats, types, abilities refs, moves refs, sprites | 1 | always |
 | 2 | `GET /pokemon-species/{pokemon.species.name}` | Flavor text, evolution-chain URL, generation, varieties, egg groups, legendary/mythical flags, capture/growth/gender rates | 1 | after Pokémon lookup |
-| 3 | `GET /evolution-chain/{id}` | Full evolution tree (ID parsed from step 2 `species.evolution_chain.url`; requested from the configured base URL, not the host in that URL) | 2 | always |
-| 4…N | `GET /ability/{id}` (×1–3) | Effect text for each ability (refs from step 1) | 2 | always, parallel via `Promise.all` |
-| — | Move summarization | Group the moves from step 1 by move, method, version group, and distinct level | — | when `include_moves: true` or `version_group` is supplied |
-| — | `GET /version-group/{name}` | Resolve chronology, caching each group's order with the configured TTL | — | unscoped summaries with competing groups; an explicit group absent from the Pokémon's details gets one existence check |
+| 3 | `GET /evolution-chain/{id}` | Full evolution tree (ID parsed from step 2 `species.evolution_chain.url`; requested from the configured base URL, not the host in that URL) | 2 | `evolution` selected |
+| 4…N | `GET /ability/{id}` (×1–3) | Effect text for each ability (refs from step 1) | 2 | `abilities` selected |
+| — | Move summarization | Group the moves from step 1 by move, method, version group, and distinct level | — | when `include_moves: true` or `version_group` is nonblank |
+| — | `GET /version-group/{name}` | Resolve chronology, caching each group's order with the configured TTL | — | unscoped summaries with competing groups; an absent canonical group gets an existence check |
+| — | `GET /version-group?limit=100` | Resolve a title or list accepted groups, following offset pages | — | No exact match or invalid input |
 
 Supplementary chronology requests to PokéAPI run with bounded concurrency and share a three-second deadline across fetches and response bodies. In-flight cache reads and writes await the storage provider. A failed chronology lookup leaves the dossier usable: each move and method uses its last group in source order, with that fallback stated in `notices`. Caller cancellation propagates. Omitted moves and groups already present in an explicitly selected learnset need no chronology requests.
 
 ### `pokeapi_get_move` and `pokeapi_get_item` (1 call plus one machine read per machine row)
 
-`GET /move/{id}` or `GET /item/{id}` supplies the details and a list of machine references, one per version group. Each reference is read from `GET /machine/{id}` to name the item (move) or move (item) it pairs, under the machine-read budget above. Non-machine items and moves without machines make no machine requests. Unscoped calls read every row (at most 26 across all machines, median 3 per machine item and 4 per move). With `version_group`, only that group's row is read; a group no row names costs one `GET /version-group/{name}` existence check, which either rejects an unknown group or returns an empty list with a notice.
+`GET /move/{id}` or `GET /item/{id}` supplies the details and machine references. Read the selected `/machine/{id}` rows under the machine budget. A known group without a row returns an empty list and a notice.
+
+`version_group` accepts a group name or title on both tools and on the dossier. Blank means omitted. A represented exact name needs no extra read. Otherwise check a canonical spelling directly, then match a unique title key against the complete catalog if necessary. Only a complete list can establish uniqueness. An unavailable catalog on this path is an upstream failure. Independently invalid inputs (including bare IDs) still return `invalid_version_group` with the available names or a notice that the list could not be retrieved.
+
+Wild holdings come from `held_items` and `held_by_pokemon` on the original records. `heldItems` and `heldBy` retain each game and percentage together. They preserve a recorded zero or empty list and report missing data as null. `heldByPokemon` remains the legacy list of names. Neither version selector filters these rows.
+
+The move record supplies `generation`, `meta` and `pastValues` without additional requests. Each history row stores the recorded values before its version group. Leave unknown values null, keep zeros, and retain rows even when only unprojected fields changed. A machine selection leaves history and battle metadata intact.
 
 ### `pokeapi_get_type_matchups` (1–3 cold calls for direct queries; 4–5 for species fallback)
 
@@ -181,13 +189,13 @@ Pokémon queries return `resolvedPokemon: {id, name}` and nullable `resolvedFrom
 
 **A 404 on a record PokéAPI listed is an upstream failure, not a miss.** Only the caller's own identifier can be `not_found`: a Pokémon whose record and species both 404, an unknown type, move, item, ability, or nature. Once a lookup resolves, a 404 on a record its data names (a species' default variety, a species, an evolution chain, an ability, a type, a form, a generation the catalog lists) reports `ServiceUnavailable` with the record named, and a body that is not JSON does too. Reporting those as `not_found` would tell the caller its input was wrong when PokéAPI's own data is inconsistent.
 
-**`pokeapi_find_pokemon` uses MCP-side list filtering.** PokéAPI has no native multi-filter search (`/pokemon` only lists all). The server fetches the relevant bounded set (generation species list, pokedex entries, type members, egg group members) and filters client-side. Each sub-list is bounded (151 for Kanto, ~100–200 per type), making this appropriate. `query` parameter does strict token matching on names.
+**Search joins category references by ID.** Pokémon search reads generation species, pokédex entries, type members or egg groups. Move search reads the current type and damage class and the generation of introduction. Move IDs come from reference URLs because Shadow moves leave gaps in the sequence. Both searches apply every folded substring token before paging. With a category, a nonblank query that loses all tokens returns `invalid_filter`. Without a category, the response explains which filter to add.
 
 **Mixed filters intersect IDs and preserve species rows.** Official PokéAPI default-record IDs equal their species IDs, while alternate forms have distinct IDs. Joining the existing lists by ID preserves suffix-named defaults without per-record fetches or suffix guessing. A type represented only by an alternate form does not qualify the default species. Type-only searches preserve all record names and IDs.
 
 **Pokédex numbers are separate from record identity.** Dossiers retain the Pokémon-record `id` and add the species `speciesId` as the National number, plus all `pokedexNumbers` entries and the species' `hatchCounter`, `baseHappiness`, and `isBaby`. The species record is already fetched, so these fields add no requests. A dex-filtered search joins `entryNumber` by species ID and sorts on it before pagination; other searches keep ID order. This preserves form identity and makes regional pages follow the game's numbering.
 
-**`pokeapi_get_nature` added.** Natures are the primary stat modifier in competitive team-building: every 1 of 25 natures gives +10% to one stat and −10% to another. "What nature should my Garchomp run?" and "which natures boost Sp. Atk?" are among the most common questions for the audience this server targets. The `/nature/{name}` endpoint is a trivial GET with a 25-item bounded domain; the omission was a gap, not a deliberate deferral.
+**Nature lookup.** An omitted identifier lists all 25 natures. Neutral natures leave stats unchanged. Each non-neutral nature raises one stat by 10% and lowers another by 10%.
 
 **`pokeapi_` prefix over `pokemon_` or `pokedex_`.** `pokemon_get_pokemon` stutters. `pokedex_` is cuter but breaks the standard `{brand}-mcp-server` → `{brand}_` tool prefix convention. `pokeapi_` reads cleanly and names the data source correctly.
 
@@ -203,7 +211,7 @@ Pokémon queries return `resolvedPokemon: {id, name}` and nullable `resolvedFrom
 
 - **No competitive data.** PokéAPI doesn't cover competitive tiers (Smogon OU/UU/etc.), usage stats, or meta analysis. Those belong in a hypothetical `smogon-mcp-server`.
 - **Game version and version group are separate.** `game_version` selects flavor text; `version_group` selects recorded move methods and levels. The unscoped summary combines groups, and even a scoped learnset does not establish competitive-format legality or transfer eligibility. A move's learner list is not version-qualified.
-- **Move stat changes carry no side or condition.** `statChanges` lists the stage changes PokéAPI records without saying whether they land on the user or the target, or when; `effectText` is the only place that says.
+- **Move effects depend on context.** Category and target can suggest who receives a stat change. Read `effectText` for the recipient and conditions. Raw chance values alone cannot establish the chance of success.
 - **Variants require explicit lookup.** Forms like `pikachu-alola-cap` are separate PokéAPI entries. `get_pokemon` surfaces the varieties list; callers must re-call with the specific variant name for its stats.
 - **Static data only.** PokéAPI covers mainline series data through its last-updated generation. Fan games, ROM hacks, and unofficial data are out of scope.
 

@@ -66,8 +66,7 @@ interface MachineRecord {
 }
 
 type MachineRead =
-  | { status: 'read'; record: MachineRecord }
-  | { status: 'late' | 'limited' | 'failed' };
+  { status: 'read'; record: MachineRecord } | { status: 'late' | 'limited' | 'failed' };
 
 export interface MachineReadSettings {
   baseUrl: string;

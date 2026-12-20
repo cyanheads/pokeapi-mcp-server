@@ -5,12 +5,14 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
+import { withCallDeadline } from '@/services/pokeapi/call-deadline.js';
 import { getPokeApiService, UnknownVersionGroupError } from '@/services/pokeapi/pokeapi-service.js';
+import { renderWildVersions, WildVersionsSchema } from '../wild-versions.js';
 
 export const getItem = tool('pokeapi_get_item', {
   title: 'Get Item',
   description:
-    'Get item details by name or numeric ID — English effect text (the latest in-game description when PokéAPI has no effect text), category, versioned purchase and sell prices, fling power, item attributes (holdable, consumable, etc.), sprite URL, Pokémon that commonly hold it, and, for a TM, TR, or HM, the move it teaches in each version group.',
+    'Get item details by name or numeric ID — English effect text (the latest in-game description when PokéAPI has no effect text), category, versioned purchase and sell prices, Fling power and effect, item attributes (holdable, consumable, etc.), sprite URL, wild holders with rarity by game version, and, for a TM, TR, or HM, the move it teaches in each version group.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     identifier: z
@@ -20,7 +22,7 @@ export const getItem = tool('pokeapi_get_item', {
       .string()
       .optional()
       .describe(
-        'PokéAPI version-group name (e.g. "scarlet-violet"). Limits machine rows to this group.',
+        'Version-group name or title (e.g. "scarlet-violet" or "Legends: Z-A"). Limits machine rows to this group. Blank means omitted.',
       ),
   }),
   output: z.object({
@@ -57,6 +59,10 @@ export const getItem = tool('pokeapi_get_item', {
       .describe(
         'All supplied price records in upstream order. Empty when no records are available.',
       ),
+    flingEffect: z
+      .string()
+      .nullable()
+      .describe('Effect name when flung, such as burn. Null when unavailable.'),
     flingPower: z
       .number()
       .nullable()
@@ -82,9 +88,22 @@ export const getItem = tool('pokeapi_get_item', {
     attributes: z
       .array(z.string())
       .describe('Item attributes (e.g. "holdable", "consumable", "usable-in-battle").'),
+    heldBy: z
+      .array(
+        z
+          .object({
+            pokemon: z.string().describe('Wild Pokémon name.'),
+            versions: WildVersionsSchema,
+          })
+          .describe('One wild holder.'),
+      )
+      .nullable()
+      .describe(
+        'Wild holders across all games regardless of version_group. Null when missing, empty when none listed.',
+      ),
     heldByPokemon: z
       .array(z.string())
-      .describe('Pokémon that commonly hold this item in the wild.'),
+      .describe('Wild holder names across all games. See heldBy for availability and rarities.'),
     spriteUrl: z.string().nullable().describe('Item sprite URL. Null when no sprite is available.'),
     machines: z
       .array(
@@ -119,29 +138,29 @@ export const getItem = tool('pokeapi_get_item', {
       reason: 'invalid_version_group',
       code: JsonRpcErrorCode.InvalidParams,
       when: 'The supplied version_group is not a known PokéAPI version-group name.',
-      recovery:
-        'Use a version-group name such as scarlet-violet or sword-shield, or omit version_group.',
+      recovery: 'Use a listed group name or a unique group title, or omit version_group.',
     },
   ],
 
-  async handler(input, ctx) {
-    ctx.log.info('Getting item details', { identifier: input.identifier });
-    const svc = getPokeApiService();
-    try {
-      return await svc.getItemDetails(input.identifier, ctx, input.version_group);
-    } catch (err) {
-      if (err instanceof UnknownVersionGroupError) {
-        throw ctx.fail('invalid_version_group', 'Use a known PokéAPI version-group name.');
+  handler: (input, context) =>
+    withCallDeadline(context, async (ctx) => {
+      ctx.log.info('Getting item details', { identifier: input.identifier });
+      const svc = getPokeApiService();
+      try {
+        return await svc.getItemDetails(input.identifier, ctx, input.version_group);
+      } catch (err) {
+        if (err instanceof UnknownVersionGroupError) {
+          throw ctx.fail('invalid_version_group', err.guidance);
+        }
+        if (err instanceof McpError && err.code === JsonRpcErrorCode.NotFound) {
+          throw ctx.fail(
+            'not_found',
+            `Item "${input.identifier}" not found — check spelling or use a numeric ID.`,
+          );
+        }
+        throw err;
       }
-      if (err instanceof McpError && err.code === JsonRpcErrorCode.NotFound) {
-        throw ctx.fail(
-          'not_found',
-          `Item "${input.identifier}" not found — check spelling or use a numeric ID.`,
-        );
-      }
-      throw err;
-    }
-  },
+    }),
 
   format: (result) => {
     const lines: string[] = [];
@@ -150,6 +169,7 @@ export const getItem = tool('pokeapi_get_item', {
     lines.push(`**Category:** ${result.category}`);
     lines.push(`**Legacy cost:** ${result.cost == null ? 'Not available' : `₽${result.cost}`}`);
     lines.push(`**Fling Power:** ${result.flingPower ?? 'Not throwable'}`);
+    lines.push(`**Fling Effect:** ${result.flingEffect ?? 'Not available'}`);
     lines.push(
       `**Attributes:** ${result.attributes.length > 0 ? result.attributes.join(', ') : 'None listed'}`,
     );
@@ -197,10 +217,13 @@ export const getItem = tool('pokeapi_get_item', {
       lines.push('\n## Notices', ...result.notices.map((notice) => `- ${notice}`));
     }
 
-    lines.push('\n## Commonly Held By');
-    lines.push(
-      result.heldByPokemon.length > 0 ? result.heldByPokemon.join(', ') : 'No known holders.',
-    );
+    lines.push('\n## Wild Holders');
+    if (result.heldBy === null) lines.push('Wild holder data unavailable.');
+    else {
+      lines.push(result.heldByPokemon.join(', ') || 'No known holders.');
+      for (const holder of result.heldBy)
+        lines.push(`- ${holder.pokemon}: ${renderWildVersions(holder.versions)}`);
+    }
 
     lines.push(`\n**Sprite:** ${result.spriteUrl ?? 'Not available'}`);
 

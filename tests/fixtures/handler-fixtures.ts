@@ -139,6 +139,11 @@ for (const [name, order] of [
   records[`version-group/${name}`] = { name, order };
 }
 records['version-group/unknown-group'] = new Response('Not Found', { status: 404 });
+records['version-group?limit=100'] = {
+  count: 3,
+  next: null,
+  results: [{ name: 'red-blue' }, { name: 'scarlet-violet' }, { name: 'sword-shield' }],
+};
 records['ability/overgrow'] = {
   ...domain.abilities.overgrow,
   id: 65,
@@ -156,6 +161,17 @@ records['ability/speed-boost'] = {
 const move = {
   id: 53,
   name: 'flamethrower',
+  generation: ref('generation-i', 'generation'),
+  past_values: [
+    {
+      version_group: ref('x-y'),
+      power: 95,
+      accuracy: null,
+      pp: null,
+      effect_chance: null,
+      type: null,
+    },
+  ],
   type: ref('fire', 'type'),
   damage_class: ref('special'),
   power: 90,
@@ -181,6 +197,16 @@ records['move/thunder-wave'] = {
   ...move,
   id: 86,
   name: 'thunder-wave',
+  past_values: [
+    {
+      version_group: ref('sun-moon'),
+      accuracy: 100,
+      power: null,
+      pp: null,
+      effect_chance: null,
+      type: null,
+    },
+  ],
   type: ref('electric', 'type'),
   damage_class: ref('status'),
   power: null,

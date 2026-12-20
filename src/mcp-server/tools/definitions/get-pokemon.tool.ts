@@ -5,9 +5,15 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
+import { withCallDeadline } from '@/services/pokeapi/call-deadline.js';
 import { REQUIREMENT_PHRASES } from '@/services/pokeapi/evolution-chain.js';
 import { getPokeApiService, UnknownVersionGroupError } from '@/services/pokeapi/pokeapi-service.js';
-import type { EvolutionDetail, EvolutionStep } from '@/services/pokeapi/types.js';
+import {
+  DOSSIER_SECTIONS,
+  type EvolutionDetail,
+  type EvolutionStep,
+} from '@/services/pokeapi/types.js';
+import { renderWildVersions, WildVersionsSchema } from '../wild-versions.js';
 
 const StatSchema = z.object({
   name: z
@@ -87,7 +93,9 @@ const MoveSummarySchema = z.object({
   versionGroup: z.string().describe('PokéAPI version group supplying this learn method and level.'),
   levelLearnedAt: z
     .number()
-    .describe('Level at which the move is learned. Zero for non-level-up methods.'),
+    .describe(
+      'Level reported by PokéAPI. Non-level-up methods use zero, and some level-up entries do too. Check learnMethod.',
+    ),
 });
 
 const EvolutionDetailSchema = z.object({
@@ -221,13 +229,19 @@ const VarietySchema = z.object({
 export const getPokemon = tool('pokeapi_get_pokemon', {
   title: 'Get Pokémon',
   description:
-    'Get a fully denormalized Pokémon dossier in a single call — base stats, types, abilities (with full English effect text), the typing, abilities, and stats of earlier generations, height/weight, resolved evolution chain, sprite URLs including official artwork, species flavor text, variety list, capture rate, growth rate, gender rate, legendary/mythical flags, egg groups, and (optionally) a summarized learnable-move list. Accepts a Pokémon name (e.g. "bulbasaur", "Mr. Mime") or PokéAPI Pokémon-record ID. A species name with no Pokémon record of its own (e.g. "deoxys") resolves to the default variety of that species ("deoxys-normal"), reported in resolvedFromSpecies. Set include_moves=true to include the move summary (large); defaults to false. Use game_version to select flavor text from a specific game (e.g. "sword", "Fire Red"); falls back to the last English entry in PokéAPI source order when no English entry matches. Use pokeapi_find_pokemon to discover Pokémon by type, generation, or egg group before calling this tool.',
+    'Get all or selected sections of a Pokémon dossier — base stats, types, abilities (with full English effect text), the typing, abilities, and stats of earlier generations, height/weight, resolved evolution chain, sprite URLs including official artwork, species flavor text, variety list, capture rate, growth rate, gender rate, legendary/mythical flags, egg groups, wild held items with rarity by game version, and (optionally) a summarized learnable-move list. Accepts a Pokémon name (e.g. "bulbasaur", "Mr. Mime") or PokéAPI Pokémon-record ID. A species name with no Pokémon record of its own (e.g. "deoxys") resolves to the default variety of that species ("deoxys-normal"), reported in resolvedFromSpecies. Set include_moves=true to include the move summary (large); defaults to false. In dex, use game_version to select flavor text from a specific game (e.g. "sword", "Fire Red"); falls back to the last English entry in PokéAPI source order when no English entry matches. Use pokeapi_find_pokemon to discover Pokémon by type, generation, or egg group before calling this tool.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     identifier: z
       .string()
       .describe(
         'Pokémon name (e.g. "Mr. Mime", "charizard-mega-x") or PokéAPI Pokémon-record ID as a string (e.g. "1", "10034"). A species name (e.g. "deoxys") resolves to its default variety.',
+      ),
+    sections: z
+      .array(z.enum(DOSSIER_SECTIONS).describe('Dossier section name.'))
+      .optional()
+      .describe(
+        'Omit for all sections. Use [] for identity, types, generation, moves and notices only. Duplicates count once. Stats includes height and weight. Breeding includes capture and growth rates. Dex includes flavor text, genus, legendary and mythical flags. History includes past types, abilities and stats. Move selection is independent.',
       ),
     include_moves: z
       .boolean()
@@ -239,13 +253,13 @@ export const getPokemon = tool('pokeapi_get_pokemon', {
       .string()
       .optional()
       .describe(
-        'PokéAPI version-group name (e.g. "scarlet-violet"). Includes moves and limits them to this group.',
+        'Version-group name or title (e.g. "scarlet-violet" or "Legends: Z-A"). Includes moves and limits them to this group. Blank means omitted.',
       ),
     game_version: z
       .string()
       .optional()
       .describe(
-        'Game version for English flavor text, as a PokéAPI version name or in-game title (e.g. "sword", "omega-ruby", "Fire Red", "Let\'s Go, Pikachu!"). Uses the last English entry in PokéAPI source order when no English entry matches or no version is supplied. The response names the source and reports any requested-version fallback.',
+        'Only applies to the dex section. Game version for English flavor text, as a PokéAPI version name or in-game title (e.g. "sword", "omega-ruby", "Fire Red", "Let\'s Go, Pikachu!"). Uses the last English entry in PokéAPI source order when no English entry matches or no version is supplied. The response names the source and reports any requested-version fallback.',
       ),
   }),
   output: z.object({
@@ -254,6 +268,21 @@ export const getPokemon = tool('pokeapi_get_pokemon', {
       .describe('PokéAPI Pokémon-record ID. Form IDs are not National Pokédex numbers.'),
     name: z.string().describe('Canonical Pokémon name in hyphenated lowercase.'),
     speciesId: z.number().describe('Species ID, also the National Pokédex number.'),
+    sections: z
+      .array(z.enum(DOSSIER_SECTIONS))
+      .describe('Included sections in first-requested order.'),
+    heldItems: z
+      .array(
+        z
+          .object({
+            item: z.string().describe('Held item name.'),
+            versions: WildVersionsSchema,
+          })
+          .describe('One wild held item.'),
+      )
+      .nullable()
+      .optional()
+      .describe('Wild held items across all games. Null when missing, empty when none listed.'),
     pokedexNumbers: z
       .array(
         z
@@ -263,45 +292,58 @@ export const getPokemon = tool('pokeapi_get_pokemon', {
           })
           .describe('Species entry in one Pokédex.'),
       )
+      .optional()
       .describe('Pokédex entries for the species.'),
     hatchCounter: z
       .number()
       .nullable()
+      .optional()
       .describe('Species hatch counter in egg cycles. Null when unavailable.'),
     baseHappiness: z
       .number()
       .nullable()
+      .optional()
       .describe('Species base friendship. Null when unavailable.'),
-    isBaby: z.boolean().describe('Whether PokéAPI classifies the species as a baby Pokémon.'),
+    isBaby: z
+      .boolean()
+      .optional()
+      .describe('Whether PokéAPI classifies the species as a baby Pokémon.'),
     resolvedFromSpecies: z
       .string()
       .nullable()
       .describe(
         'Species name the identifier matched when it named no Pokémon record; this dossier is the default variety of that species. Null when the identifier named a Pokémon record directly.',
       ),
-    heightDm: z.number().describe('Height in decimetres.'),
-    weightHg: z.number().describe('Weight in hectograms.'),
+    heightDm: z.number().optional().describe('Height in decimetres.'),
+    weightHg: z.number().optional().describe('Weight in hectograms.'),
     types: z.array(z.string()).describe('Type names ordered by slot (e.g. ["fire", "flying"]).'),
-    stats: z.array(StatSchema.describe('Individual base stat entry.')).describe('Base stats.'),
+    stats: z
+      .array(StatSchema.describe('Individual base stat entry.'))
+      .optional()
+      .describe('Base stats.'),
     abilities: z
       .array(AbilitySchema.describe('Ability entry with effect text and hidden-ability flag.'))
+      .optional()
       .describe('Abilities with full effect text.'),
     pastTypes: z
       .array(PastTypesSchema.describe('Complete typing through one earlier generation.'))
+      .optional()
       .describe(
         'Earlier typings, oldest first. A generation takes the earliest entry whose throughGeneration is at or after it; generations after the last entry use types.',
       ),
     pastAbilities: z
       .array(PastAbilitiesSchema.describe('Changed ability slots through one earlier generation.'))
+      .optional()
       .describe(
         'Earlier ability slots, oldest first. Each entry lists only the slots that differed; a slot missing from an entry takes its ability from the next later entry that lists it, else from abilities.',
       ),
     pastStats: z
       .array(PastStatsSchema.describe('Changed stats through one earlier generation.'))
+      .optional()
       .describe(
         'Earlier base stats and effort yields, oldest first. Each entry lists only the stats that differed; a stat missing from an entry takes its value from the next later entry that lists it, else from stats. Generation I entries report effort 0.',
       ),
-    sprites: SpritesSchema.describe('Sprite URLs.'),
+    sprites: SpritesSchema.optional().describe('Sprite URLs.'),
     moves: z
       .array(MoveSummarySchema.describe('Move summary entry — name, learn method, and level.'))
       .describe(
@@ -312,32 +354,37 @@ export const getPokemon = tool('pokeapi_get_pokemon', {
     speciesFlavorText: z
       .string()
       .nullable()
+      .optional()
       .describe('Selected English flavor text. Null when none is available.'),
     flavorTextVersion: z
       .string()
       .nullable()
+      .optional()
       .describe('Game version supplying the English flavor text. Null when none is available.'),
     genus: z
       .string()
       .nullable()
+      .optional()
       .describe('English genus (e.g. "Seed Pokémon"). Null when unavailable.'),
-    captureRate: z.number().describe('Base capture rate (0–255).'),
-    growthRate: z.string().describe('Growth rate name (e.g. "medium-slow").'),
+    captureRate: z.number().optional().describe('Base capture rate (0–255).'),
+    growthRate: z.string().optional().describe('Growth rate name (e.g. "medium-slow").'),
     genderRate: z
       .number()
+      .optional()
       .describe(
         'Gender ratio: -1 genderless, 0 always male, 8 always female, 1–7 fraction (eighths) female.',
       ),
-    isLegendary: z.boolean().describe('True for legendary Pokémon.'),
-    isMythical: z.boolean().describe('True for mythical Pokémon.'),
-    evolutionChain: EvolutionStepSchema.nullable().describe(
-      'Evolution tree rooted at the base species.',
-    ),
+    isLegendary: z.boolean().optional().describe('True for legendary Pokémon.'),
+    isMythical: z.boolean().optional().describe('True for mythical Pokémon.'),
+    evolutionChain: EvolutionStepSchema.nullable()
+      .optional()
+      .describe('Evolution tree rooted at the base species.'),
     varieties: z
       .array(VarietySchema.describe('Form or variant entry with name and default flag.'))
+      .optional()
       .describe('All forms and variants of this species.'),
     generation: z.string().describe('Generation introduced (e.g. "generation-i").'),
-    eggGroups: z.array(z.string()).describe('Egg group names.'),
+    eggGroups: z.array(z.string()).optional().describe('Egg group names.'),
   }),
 
   errors: [
@@ -352,35 +399,36 @@ export const getPokemon = tool('pokeapi_get_pokemon', {
       reason: 'invalid_version_group',
       code: JsonRpcErrorCode.InvalidParams,
       when: 'The supplied version_group is not a known PokéAPI version-group name.',
-      recovery:
-        'Use a version-group name such as scarlet-violet or sword-shield, or omit version_group.',
+      recovery: 'Use a listed group name or a unique group title, or omit version_group.',
     },
   ],
 
-  async handler(input, ctx) {
-    ctx.log.info('Getting Pokémon dossier', { identifier: input.identifier });
-    const svc = getPokeApiService();
-    try {
-      return await svc.getPokemonDossier(
-        input.identifier,
-        input.include_moves,
-        input.game_version,
-        ctx,
-        input.version_group,
-      );
-    } catch (err) {
-      if (err instanceof UnknownVersionGroupError) {
-        throw ctx.fail('invalid_version_group', 'Use a known PokéAPI version-group name.');
-      }
-      if (err instanceof McpError && err.code === JsonRpcErrorCode.NotFound) {
-        throw ctx.fail(
-          'not_found',
-          `Pokémon "${input.identifier}" not found — check spelling or use a numeric PokéAPI Pokémon-record ID.`,
+  handler: (input, context) =>
+    withCallDeadline(context, async (ctx) => {
+      ctx.log.info('Getting Pokémon dossier', { identifier: input.identifier });
+      const svc = getPokeApiService();
+      try {
+        return await svc.getPokemonDossier(
+          input.identifier,
+          input.include_moves,
+          input.game_version,
+          ctx,
+          input.version_group,
+          input.sections,
         );
+      } catch (err) {
+        if (err instanceof UnknownVersionGroupError) {
+          throw ctx.fail('invalid_version_group', err.guidance);
+        }
+        if (err instanceof McpError && err.code === JsonRpcErrorCode.NotFound) {
+          throw ctx.fail(
+            'not_found',
+            `Pokémon "${input.identifier}" not found — check spelling or use a numeric PokéAPI Pokémon-record ID.`,
+          );
+        }
+        throw err;
       }
-      throw err;
-    }
-  },
+    }),
 
   format: (result) => {
     const lines: string[] = [];
@@ -391,113 +439,147 @@ export const getPokemon = tool('pokeapi_get_pokemon', {
         `**Resolved from species:** ${result.resolvedFromSpecies} (default variety: ${result.name})`,
       );
     }
-    lines.push(`**Genus:** ${result.genus ?? 'Not available'}`);
-    lines.push(
-      result.speciesFlavorText !== null
-        ? `\n**Flavor text (${result.flavorTextVersion}):**\n\n> ${result.speciesFlavorText}`
-        : '\n*(Flavor text not available.)*',
-    );
+    lines.push(`**Sections:** ${result.sections.join(', ') || 'None'}`);
+    if (result.genus !== undefined) {
+      lines.push(`**Genus:** ${result.genus ?? 'Not available'}`);
+      lines.push(
+        result.speciesFlavorText !== null
+          ? `\n**Flavor text (${result.flavorTextVersion}):**\n\n> ${result.speciesFlavorText}`
+          : '\n*(Flavor text not available.)*',
+      );
+    }
 
     lines.push('\n## Overview');
     lines.push(`**Types:** ${result.types.join(', ') || 'None listed'}`);
     lines.push(`**Generation:** ${result.generation}`);
     lines.push(`**National Pokédex number:** ${result.speciesId}`);
-    const dexEntries = result.pokedexNumbers.map(
-      ({ pokedex, entryNumber }) => `${pokedex}: ${entryNumber}`,
-    );
-    lines.push(`**Pokédex entries:** ${dexEntries.join(', ') || 'None listed'}`);
-    lines.push(`**Hatch counter:** ${result.hatchCounter ?? 'Not available'}`);
-    lines.push(`**Base happiness:** ${result.baseHappiness ?? 'Not available'}`);
-    lines.push(`**Baby:** ${result.isBaby ? 'Yes' : 'No'}`);
-    // heightDm and weightHg are the raw API values; converted to SI for readability
-    lines.push(
-      `**Height:** ${(result.heightDm / 10).toFixed(1)} m (${result.heightDm} dm) | **Weight:** ${(result.weightHg / 10).toFixed(1)} kg (${result.weightHg} hg)`,
-    );
-    lines.push(`**Capture Rate:** ${result.captureRate} | **Growth Rate:** ${result.growthRate}`);
-    // genderRate: -1=genderless, 0=always male, 8=always female, 1–7 = eighths female
-    const genderLabel =
-      result.genderRate === -1
-        ? 'Genderless'
-        : result.genderRate === 0
-          ? 'Always male'
-          : result.genderRate === 8
-            ? 'Always female'
-            : `${((result.genderRate / 8) * 100).toFixed(0)}% female`;
-    lines.push(`**Gender Rate:** ${genderLabel} (raw: ${result.genderRate})`);
-    lines.push(`**Legendary:** ${result.isLegendary ? 'Yes' : 'No'}`);
-    lines.push(`**Mythical:** ${result.isMythical ? 'Yes' : 'No'}`);
-    lines.push(`**Egg Groups:** ${result.eggGroups.join(', ') || 'None listed'}`);
-
-    lines.push('\n## Base Stats');
-    if (result.stats.length === 0) lines.push('No base stats listed.');
-    for (const s of result.stats) {
-      lines.push(`**${s.name}:** ${s.baseStat} (EV: ${s.effort})`);
+    if (result.pokedexNumbers) {
+      const dexEntries = result.pokedexNumbers.map(
+        ({ pokedex, entryNumber }) => `${pokedex}: ${entryNumber}`,
+      );
+      lines.push(`**Pokédex entries:** ${dexEntries.join(', ') || 'None listed'}`);
     }
-
-    lines.push('\n## Abilities');
-    if (result.abilities.length === 0) lines.push('No abilities listed.');
-    for (const a of result.abilities) {
-      const tag = a.isHidden ? ' *(hidden)*' : ' *(regular)*';
-      lines.push(`### ${a.name} (slot ${a.slot})${tag}`);
-      lines.push(a.effectText ?? '**Effect:** Not available');
-      lines.push(`**Short:** ${a.shortEffectText ?? 'Not available'}`);
+    if (result.isBaby !== undefined) {
+      lines.push(`**Hatch counter:** ${result.hatchCounter ?? 'Not available'}`);
+      lines.push(`**Base happiness:** ${result.baseHappiness ?? 'Not available'}`);
+      lines.push(`**Baby:** ${result.isBaby ? 'Yes' : 'No'}`);
     }
-
-    lines.push('\n## Past Generations');
-    if (result.pastTypes.length + result.pastAbilities.length + result.pastStats.length > 0) {
+    if (result.heightDm !== undefined && result.weightHg !== undefined) {
+      // heightDm and weightHg are the raw API values; converted to SI for readability
       lines.push(
-        'Each entry holds values through its generation; anything an entry omits comes from the next later entry, then the current data.',
+        `**Height:** ${(result.heightDm / 10).toFixed(1)} m (${result.heightDm} dm) | **Weight:** ${(result.weightHg / 10).toFixed(1)} kg (${result.weightHg} hg)`,
       );
     }
-    if (result.pastTypes.length === 0) lines.push('**Past types:** None recorded');
-    for (const entry of result.pastTypes) {
-      lines.push(
-        `**Types through ${entry.throughGeneration}:** ${entry.types.join(', ') || 'None listed'}`,
-      );
+    if (result.genderRate !== undefined) {
+      lines.push(`**Capture Rate:** ${result.captureRate} | **Growth Rate:** ${result.growthRate}`);
+      // genderRate: -1=genderless, 0=always male, 8=always female, 1–7 = eighths female
+      const genderLabel =
+        result.genderRate === -1
+          ? 'Genderless'
+          : result.genderRate === 0
+            ? 'Always male'
+            : result.genderRate === 8
+              ? 'Always female'
+              : `${((result.genderRate / 8) * 100).toFixed(0)}% female`;
+      lines.push(`**Gender Rate:** ${genderLabel} (raw: ${result.genderRate})`);
     }
-    if (result.pastAbilities.length === 0) lines.push('**Past abilities:** None recorded');
-    for (const entry of result.pastAbilities) {
-      const slots = entry.abilities.map(
-        (a) => `slot ${a.slot} ${a.isHidden ? 'hidden' : 'regular'}: ${a.name ?? 'empty'}`,
-      );
-      lines.push(
-        `**Abilities through ${entry.throughGeneration}:** ${slots.join('; ') || 'None listed'}`,
-      );
+    if (result.isLegendary !== undefined) {
+      lines.push(`**Legendary:** ${result.isLegendary ? 'Yes' : 'No'}`);
+      lines.push(`**Mythical:** ${result.isMythical ? 'Yes' : 'No'}`);
     }
-    if (result.pastStats.length === 0) lines.push('**Past stats:** None recorded');
-    for (const entry of result.pastStats) {
-      const values = entry.stats.map((s) => `${s.name} ${s.baseStat} (EV: ${s.effort})`);
-      lines.push(
-        `**Stats through ${entry.throughGeneration}:** ${values.join(', ') || 'None listed'}`,
-      );
+    if (result.eggGroups) {
+      lines.push(`**Egg Groups:** ${result.eggGroups.join(', ') || 'None listed'}`);
     }
 
-    lines.push('\n## Sprites');
-    lines.push(`**Official Artwork:** ${result.sprites.officialArtwork ?? 'Not available'}`);
-    lines.push(`**Front Default:** ${result.sprites.frontDefault ?? 'Not available'}`);
-    lines.push(`**Front Shiny:** ${result.sprites.frontShiny ?? 'Not available'}`);
-
-    lines.push('\n## Evolution Chain');
-    if (result.evolutionChain) {
-      lines.push(
-        'Each stage line summarizes its first default alternative (else its first); every alternative follows separately. Unspecified requirement fields are omitted; false, zero and empty values are shown.',
-      );
-      lines.push(renderEvolutionStep(result.evolutionChain, 0));
-    } else {
-      lines.push('*(Evolution chain unavailable.)*');
+    if (result.stats) {
+      lines.push('\n## Base Stats');
+      if (result.stats.length === 0) lines.push('No base stats listed.');
+      for (const s of result.stats) {
+        lines.push(`**${s.name}:** ${s.baseStat} (EV: ${s.effort})`);
+      }
     }
 
-    lines.push('\n## Varieties');
-    if (result.varieties.length === 0) lines.push('No varieties listed.');
-    for (const v of result.varieties) {
-      lines.push(`- ${v.name}${v.isDefault ? ' *(default)*' : ' *(alternative)*'}`);
+    if (result.abilities) {
+      lines.push('\n## Abilities');
+      if (result.abilities.length === 0) lines.push('No abilities listed.');
+      for (const a of result.abilities) {
+        const tag = a.isHidden ? ' *(hidden)*' : ' *(regular)*';
+        lines.push(`### ${a.name} (slot ${a.slot})${tag}`);
+        lines.push(a.effectText ?? '**Effect:** Not available');
+        lines.push(`**Short:** ${a.shortEffectText ?? 'Not available'}`);
+      }
+    }
+
+    if (result.pastTypes && result.pastAbilities && result.pastStats) {
+      lines.push('\n## Past Generations');
+      if (result.pastTypes.length + result.pastAbilities.length + result.pastStats.length > 0) {
+        lines.push(
+          'Each entry holds values through its generation; anything an entry omits comes from the next later entry, then the current data.',
+        );
+      }
+      if (result.pastTypes.length === 0) lines.push('**Past types:** None recorded');
+      for (const entry of result.pastTypes) {
+        lines.push(
+          `**Types through ${entry.throughGeneration}:** ${entry.types.join(', ') || 'None listed'}`,
+        );
+      }
+      if (result.pastAbilities.length === 0) lines.push('**Past abilities:** None recorded');
+      for (const entry of result.pastAbilities) {
+        const slots = entry.abilities.map(
+          (a) => `slot ${a.slot} ${a.isHidden ? 'hidden' : 'regular'}: ${a.name ?? 'empty'}`,
+        );
+        lines.push(
+          `**Abilities through ${entry.throughGeneration}:** ${slots.join('; ') || 'None listed'}`,
+        );
+      }
+      if (result.pastStats.length === 0) lines.push('**Past stats:** None recorded');
+      for (const entry of result.pastStats) {
+        const values = entry.stats.map((s) => `${s.name} ${s.baseStat} (EV: ${s.effort})`);
+        lines.push(
+          `**Stats through ${entry.throughGeneration}:** ${values.join(', ') || 'None listed'}`,
+        );
+      }
+    }
+
+    if (result.sprites) {
+      lines.push('\n## Sprites');
+      lines.push(`**Official Artwork:** ${result.sprites.officialArtwork ?? 'Not available'}`);
+      lines.push(`**Front Default:** ${result.sprites.frontDefault ?? 'Not available'}`);
+      lines.push(`**Front Shiny:** ${result.sprites.frontShiny ?? 'Not available'}`);
+    }
+
+    if (result.evolutionChain !== undefined) {
+      lines.push('\n## Evolution Chain');
+      if (result.evolutionChain) {
+        lines.push(
+          'Each stage line summarizes its first default alternative (else its first); every alternative follows separately. Unspecified requirement fields are omitted; false, zero and empty values are shown.',
+        );
+        lines.push(renderEvolutionStep(result.evolutionChain, 0));
+      } else {
+        lines.push('*(Evolution chain unavailable.)*');
+      }
+    }
+
+    if (result.varieties) {
+      lines.push('\n## Varieties');
+      if (result.varieties.length === 0) lines.push('No varieties listed.');
+      for (const v of result.varieties) {
+        lines.push(`- ${v.name}${v.isDefault ? ' *(default)*' : ' *(alternative)*'}`);
+      }
+    }
+    if (result.heldItems !== undefined) {
+      lines.push('\n## Wild Held Items');
+      if (result.heldItems === null) lines.push('Wild item data unavailable.');
+      else if (!result.heldItems.length) lines.push('No wild held items listed.');
+      else
+        for (const row of result.heldItems)
+          lines.push(`- ${row.item}: ${renderWildVersions(row.versions)}`);
     }
 
     lines.push(`\n## Moves`);
     lines.push(`**Total learnable moves:** ${result.moveCount}`);
     if (result.moves.length > 0) {
       for (const m of result.moves) {
-        // Always include levelLearnedAt (0 for non-level-up moves)
         lines.push(
           `- ${m.name} — ${m.learnMethod} (level: ${m.levelLearnedAt}, version group: ${m.versionGroup})`,
         );

@@ -30,7 +30,9 @@ it('preserves the existing tools and resources when registering the app', () => 
     'pokeapi_get_item',
     'pokeapi_get_nature',
     'pokeapi_find_pokemon',
+    'pokeapi_find_moves',
   ]);
+  expect(options.instructions).toContain('pokeapi_find_moves');
   expect(options.resources).toHaveLength(2);
   expect(options.skills).toBe('skills');
   expect(options.prompts?.map((prompt) => prompt.name)).toEqual(['pokeapi_team_builder']);
