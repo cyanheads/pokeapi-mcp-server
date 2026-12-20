@@ -5,8 +5,6 @@
 minimumReleaseAge = 86400 # seconds (1 day)
 # Framework releases are first-party — adopt them same-day.
 minimumReleaseAgeExcludes = ["@cyanheads/mcp-ts-core"]
-auto = "fallback"
-frozenLockfile = false
 
 [install.security]
 # Socket scans every package before install (malware, typosquats, CVEs).
